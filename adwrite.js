@@ -295,6 +295,9 @@ function kataBlock() {
 ## 全項目に共通すること
 ${KATA_RULES}
 
+## 言葉のかみ砕き方
+${KATA_WORDS}
+
 ## 項目ごとの書き方
 ${KATA_FIELDS}
 
