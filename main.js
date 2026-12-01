@@ -272,6 +272,7 @@ const ACT = {
   awpclear: () => { awState().pid = ''; rerender(); },
   awpsort: (b) => { awState().psort = b.dataset.v; awState().pshow = 12; rerender(); },
   awpmore: () => { const A = awState(); A.pshow = (A.pshow || 12) + 24; rerender(); },
+  awpretry: () => { loadPersonas(true); rerender(); },
   kbnamesave: () => kbNameSave(),
   adsort(b) { S.adf.sort = b.dataset.v; rerender(); },
   adst(b) { S.adf.st = b.dataset.v; rerender(); },

@@ -1,36 +1,57 @@
 'use strict';
-/* ペルソナ（2000件）の読み込みと、案件に合う人の見つけ方。
+/* ペルソナ（1万件）の読み込みと、案件に合う人の見つけ方。
  *
- * もとは「求人作成ペルソナ一覧表カテゴリ分け済み2000.xlsx」。
- * personas.json は表から作ったものなので、手で編集しないこと。表を更新したら作り直す：
+ * もとは「persona10000.xlsx」。personas.json は表から作ったものなので、
+ * 手で編集しないこと。表を更新したら作り直す：
  *   node tools/make-personas.js <ペルソナ一覧表.xlsx> .
+ * personas-hash.js も一緒に書き出される。これも必ず一緒にコミットすること。
  *
- * 2000件を人が探すのは無理なので、やることは3つ。
+ * 1万件を人が探すのは無理なので、やることは3つ。
  *   1. 案件データと「重視ポイント」を照らして、合う順に並べる
  *   2. プルダウン（タイプ・年代・家族区分・希望の働き方）で絞る
  *   3. 言葉で探す（人物像名・仕事選びの希望・不安・決め手から探す）
- * ファイルが重い（圧縮後で約200KB）ので、求人作成の画面を開いたときだけ読む。
+ *
+ * ファイルが重い（圧縮後で約750KB）ので、気をつけていることが2つある。
+ *   ・求人作成の画面を開いたときだけ読む
+ *   ・読み込みの目印はアプリの版番号ではなく、中身から作った合い言葉
+ *     （PERSONAS_HASH）。版番号だと、関係ない直しのたびに取り直しになる
  */
 
 let PERSONAS = null;        /* 読み込んだデータ。{cols, opts, rows} */
 let personaErr = '';        /* 読めなかったときの理由 */
 let personaReq = null;      /* 二重に読みにいかないための約束 */
+/* 読めなかったときは、そのままにしておく。画面は作り直されるたびに loadPersonas を呼ぶので、
+   ここで止めないと、失敗するたびに取りにいって止まらなくなる */
+let personaFailed = false;
 let PI = {};                /* 列の位置。cols の並びに合わせて引く */
+let QI = -1;                /* 探すための文字列を入れておく位置（読み込み時に足す） */
 
-function loadPersonas() {
+/* 言葉で探すとき、どの欄を見るか */
+const SEARCH_COLS = ['name', 'hope', 'fear', 'win', 'job', 'home', 'hobby'];
+
+function loadPersonas(again) {
+  if (again) { personaFailed = false; personaErr = ''; }
   if (PERSONAS) return Promise.resolve(PERSONAS);
   if (personaReq) return personaReq;
-  const v = typeof APP_VERSION === 'string' ? APP_VERSION : Date.now();
-  personaReq = fetch('personas.json?v=' + v)
+  if (personaFailed) return Promise.resolve(null);
+  /* 目印にアプリの版番号ではなく、ペルソナの中身から作った合い言葉を使う。
+     版番号だと、関係ない直しをするたびに数百KBを取り直すことになる */
+  const v = typeof PERSONAS_HASH === 'string' ? PERSONAS_HASH : Date.now();
+  personaReq = fetch('personas.json?h=' + v)
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(j => {
       PERSONAS = j;
       PI = {};
       j.cols.forEach((k, i) => { PI[k] = i; });
+      /* 言葉で探すときに毎回つなぎ直すと、1万件では打つたびに固まる。
+         探す対象をあらかじめ1本の文字列にして、行の末尾に足しておく */
+      QI = j.cols.length;
+      const si = SEARCH_COLS.map(k => PI[k]);
+      for (const r of j.rows) r[QI] = si.map(n => r[n]).join(' ').toLowerCase();
       personaErr = '';
       return j;
     })
-    .catch(e => { personaErr = String(e.message || e); PERSONAS = null; return null; })
+    .catch(e => { personaErr = String(e.message || e); PERSONAS = null; personaFailed = true; return null; })
     .then(x => { personaReq = null; rerender(); return x; });
   return personaReq;
 }
@@ -133,7 +154,6 @@ function personaList(c, f, sortByFit) {
   if (!PERSONAS) return { rows: [], total: 0, hidden: 0, facts: new Map() };
   /* 「保育園 送り」のように空白で区切って複数指定できる。全部に当てはまる人だけ残す */
   const qs = String(f.q || '').toLowerCase().split(/[\s　]+/).filter(Boolean);
-  const SEARCH = ['name', 'hope', 'fear', 'win', 'job', 'home', 'hobby'];
   const facts = c ? caseFacts(c) : new Map();
   const work = c ? caseWork(c) : { dayOnly: false, night: false };
   let rows = PERSONAS.rows.filter(r =>
@@ -141,7 +161,7 @@ function personaList(c, f, sortByFit) {
     (!f.gen || pval(r, 'gen') === f.gen) &&
     (!f.fam || pval(r, 'fam') === f.fam) &&
     (!f.work || pval(r, 'work') === f.work) &&
-    (!qs.length || (x => qs.every(w => x.includes(w)))(SEARCH.map(k => String(pval(r, k))).join(' ').toLowerCase())));
+    (!qs.length || qs.every(w => r[QI].includes(w))));
   const total = rows.length;
   /* 年齢が合わない人は、案件を選んでいるときだけ外す */
   if (c) rows = rows.filter(r => ageOK(c, +pval(r, 'age')));
@@ -212,8 +232,9 @@ function personaDetail(row, L) {
 function personaPanel(c, A) {
   if (!PERSONAS) {
     return personaErr
-      ? `<div class="banner warn">ペルソナ一覧を読み込めませんでした（${esc(personaErr)}）。選ばなくても原稿は作れます。</div>`
-      : '<p class="small muted">ペルソナ一覧を読み込んでいます…</p>';
+      ? `<div class="banner warn">ペルソナ一覧を読み込めませんでした（${esc(personaErr)}）。選ばなくても原稿は作れます。
+           <span class="spacer"></span><button class="btn sm" data-act="awpretry">もう一度読み込む</button></div>`
+      : '<p class="small muted">ペルソナ一覧を読み込んでいます…（1万件あるので少し待ちます）</p>';
   }
   const f = A.pf || (A.pf = { type: '', gen: '', fam: '', work: '', q: '' });
   const byFit = !!c && A.psort !== 'id';

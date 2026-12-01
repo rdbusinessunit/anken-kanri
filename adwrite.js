@@ -11,7 +11,7 @@
  * どのAIを使うかは現場で変わるため。ここではプロンプトを作ってコピーするところまでやる。
  */
 
-/* ペルソナは一覧表（2000件）から1人選ぶ。絞り込みと案件との照合は persona.js */
+/* ペルソナは一覧表（1万件）から1人選ぶ。絞り込みと案件との照合は persona.js */
 
 /* 方向性ごとに、AIへの指示を変える。ここが原稿の性格を決める */
 const AIMS = {
@@ -494,7 +494,7 @@ function viewAdWrite() {
 
   <div class="panel">
     <h3>2. 誰に向けた求人ですか</h3>
-    <p>一覧表の2000人から1人選びます。この人ひとりに向けて書くよう、AIに指示します。
+    <p>一覧表の${PERSONAS ? PERSONAS.rows.length.toLocaleString() + '人' : 'ペルソナ'}から1人選びます。この人ひとりに向けて書くよう、AIに指示します。
       選ばなくても原稿は作れますが、刺さり方は落ちます。</p>
     ${personaPanel(c, A)}
     <div class="f" style="margin-top:14px"><label for="aw-note">補足（任意）</label>

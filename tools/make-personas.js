@@ -1,6 +1,6 @@
 /* ペルソナ一覧表（xlsx）から、アプリが読む personas.json を作る。
    使い方: node tools/make-personas.js <ペルソナ一覧表.xlsx> . */
-const fs = require('fs'), path = require('path'), zlib = require('zlib');
+const fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 const { load } = require('./xlsxread.js');
 
 /* 表の見出し → アプリで使う短い名前 */
@@ -42,12 +42,23 @@ const tally = key => {
   return Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k]) => k);
 };
 const out = {
-  作り方: 'ペルソナ一覧表（xlsx）から gen.js で作ったもの。手で編集しないこと',
+  作り方: 'ペルソナ一覧表（xlsx）から tools/make-personas.js で作ったもの。手で編集しないこと',
   cols,
   opts: { type: tally('type'), gen: tally('gen'), fam: tally('fam'), work: tally('work'), pts: tally('pts') },
   rows,
 };
 const json = JSON.stringify(out);
 fs.writeFileSync(path.join(process.argv[3], 'personas.json'), json);
-console.log('件数', rows.length, '／', (json.length / 1024).toFixed(0), 'KB（gzipで', (zlib.gzipSync(json).length / 1024).toFixed(0), 'KB）');
+
+/* 中身から作る合い言葉。ファイルが大きいので、アプリの版番号を上げただけで
+   ブラウザが取り直さないように、この合い言葉だけを読み込みの目印にする。
+   ペルソナの中身が変わったときだけ変わる */
+const hash = crypto.createHash('sha1').update(json).digest('hex').slice(0, 12);
+fs.writeFileSync(path.join(process.argv[3], 'personas-hash.js'),
+  '/* personas.json の中身から作った合い言葉。tools/make-personas.js が書き出す。手で編集しない */\n'
+  + `const PERSONAS_HASH = '${hash}';\n`);
+
+const kb = n => (n / 1024).toFixed(0) + 'KB';
+console.log('件数', rows.length, '／', kb(Buffer.byteLength(json)), '（gzipで', kb(zlib.gzipSync(json).length) + '）');
+console.log('合い言葉', hash);
 console.log('絞り込みの選択肢', Object.entries(out.opts).map(([k, v]) => `${k}:${v.length}`).join(' '));
