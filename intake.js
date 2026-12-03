@@ -195,11 +195,11 @@ function viewIntake() {
 
   <div class="panel">
     <div class="row"><h3 style="margin:0">1. 記入フォーマット</h3><span class="spacer"></span>
-      <button class="btn primary" data-act="itdlxlsx">Excelをダウンロード</button>
+      <button class="btn primary" data-act="itdlcsv">CSVをダウンロード</button>
       <button class="btn" data-act="itdlfmt">テキストをダウンロード</button>
       <button class="btn ghost" data-act="itcopyfmt">コピー</button></div>
     <p>このフォーマットを、現場を見た人に渡して埋めてもらってください。
-      Excelは<b>B列に書いてもらうだけ</b>です。記入後のファイルは、下の3でそのまま読み込めます。
+      CSVはExcelで開けます。<b>B列に書いてもらうだけ</b>です。記入後のファイルは、下の3でそのまま読み込めます。
       最低限の${intakeReq().length}項目だけでも、原稿の中身がはっきり変わります。</p>
     <details><summary class="small muted">フォーマットの中身を見る（テキスト版）</summary>
       <pre class="prompt" id="it-fmt" style="margin-top:10px">${esc(intakeTemplate())}</pre></details>
@@ -223,8 +223,8 @@ function viewIntake() {
     <h3>3. 記入された内容を読み込む</h3>
     <div class="row" style="margin-bottom:10px">
       <label class="btn primary" for="it-file" tabindex="0">記入済みファイルを選ぶ</label>
-      <input type="file" id="it-file" accept=".xlsx,.xls,.txt,.csv,text/plain" hidden>
-      <span class="small muted">Excel（.xlsx）でもテキストでも読めます</span></div>
+      <input type="file" id="it-file" accept=".csv,.xlsx,.xls,.txt,text/csv,text/plain" hidden>
+      <span class="small muted">CSVでも、Excelで保存し直した .xlsx でも読めます</span></div>
     <p>ファイルがないときは、返ってきた文章をそのまま下に貼ってください。
       フォーマットどおりでなくても、「項目名：値」の行は拾います。Excelから2列ぶんコピーして貼っても読めます。</p>
     <textarea id="it-text" rows="10" placeholder="企業の説明：床材・壁紙など内装材のメーカー&#10;完成品・用途：…">${esc(I.text)}</textarea>
