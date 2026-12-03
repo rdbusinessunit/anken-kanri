@@ -79,6 +79,7 @@ function viewList() {
   </tbody></table></div>`;
   const cards = `<div class="cards">${rows.map(c => { const g = gate(c); return `<a class="card" href="#/case/${c.id}"><div class="row"><span class="cname">${esc(caseName(c))}</span><span class="spacer"></span>${st(c)}</div><div class="cmeta">${esc(c.kyoten || '拠点未設定')} ・ ${esc(c.tanto || '')}</div><div class="row">${trkHTML(c)}<span class="spacer"></span>${gaugeHTML(g.max)}</div></a>`; }).join('')}</div>`;
   return `<div class="pagehead"><div><div class="eyebrow">CASES</div><h1>案件一覧</h1></div><span class="sub">${all.length}件 ・ 原価率しきい値 ${C.threshold}%</span><span class="spacer"></span><a class="btn primary" href="#/new">＋ 新規受注を登録</a></div>
+  ${caseSubnav('cases')}
   ${attnHTML}
   <div class="filters">
     <div class="seg-f" role="group" aria-label="拠点">${kyoBtn('', '全拠点', all.length)}${kyos.map(k => kyoBtn(k, k, kyoN(k))).join('')}${noKyo ? kyoBtn('__none', '拠点未設定', noKyo) : ''}</div>

@@ -17,7 +17,7 @@ function render() {
   const r = parseRoute(); keepDraftIfLeaving(r);
   /* 上のタブは4つしかない。新規受注と案件詳細は「案件一覧」、
      求人作成と広告の取込は「求人管理」のところを光らせる */
-  const NAV_OF = { case: 'cases', doc: 'cases', new: 'cases', ads: 'postings', write: 'postings' };
+  const NAV_OF = { case: 'cases', doc: 'cases', new: 'cases', intake: 'cases', ads: 'postings', write: 'postings' };
   const nav = NAV_OF[r.view] || r.view;
   $$('[data-nav]').forEach(a => a.dataset.nav === nav ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const v = $('#view');
@@ -30,6 +30,7 @@ function render() {
     case 'postings': html = viewPostings(); break;
     case 'ads': html = viewAds(); break;
     case 'write': html = viewAdWrite(); break;
+    case 'intake': html = viewIntake(); break;
     case 'settings': html = viewSettings(); break;
     default: html = viewList();
   }
@@ -135,6 +136,7 @@ document.addEventListener('change', e => {
      画面は20秒ごとに作り直されるので、「設定を保存」まで持ち越すと選択が消えてしまう。 */
   if (t.dataset.awf) { const A = awState(); (A.fields = A.fields || {})[t.dataset.awf] = t.value; rerender(); return; }
   if (t.id && t.id.startsWith('aw-')) { awChange(t); return; }
+  if (t.id && t.id.startsWith('it-')) { intakeChange(t); return; }
   if (t.dataset.lf) { saveLineFriend(t.dataset.lf).catch(e => { console.error(e); toast('保存できませんでした', 'warn'); }); return; }
   if (t.id === 'adsin' && t.files.length) { loadAdFiles([...t.files]).catch(e => { console.error(e); impState().busy = ''; toast('読み込めませんでした', 'warn'); rerender(); }); return; }
   if (t.dataset.impk !== undefined) { const I = impState(); I.files[+t.dataset.impk].kyoten = t.value; I.v++; rerender(); return; }
@@ -273,6 +275,9 @@ const ACT = {
   awpsort: (b) => { awState().psort = b.dataset.v; awState().pshow = 12; rerender(); },
   awpmore: () => { const A = awState(); A.pshow = (A.pshow || 12) + 24; rerender(); },
   awpretry: () => { loadPersonas(true); rerender(); },
+  /* 企業情報の取込 */
+  itsave: () => intakeSave(),
+  itcopyfmt: () => intakeCopyFormat(),
   kbnamesave: () => kbNameSave(),
   adsort(b) { S.adf.sort = b.dataset.v; rerender(); },
   adst(b) { S.adf.st = b.dataset.v; rerender(); },
