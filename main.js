@@ -278,6 +278,7 @@ const ACT = {
   /* 企業情報の取込 */
   itsave: () => intakeSave(),
   itcopyfmt: () => intakeCopyFormat(),
+  itdlfmt: () => intakeDownloadFormat(),
   kbnamesave: () => kbNameSave(),
   adsort(b) { S.adf.sort = b.dataset.v; rerender(); },
   adst(b) { S.adf.st = b.dataset.v; rerender(); },

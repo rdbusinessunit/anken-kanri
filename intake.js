@@ -1,12 +1,13 @@
 'use strict';
-/* 営業からもらう企業情報の、書式と取り込み口。
+/* 企業情報の記入フォーマットと、取り込み口。
  *
  * なぜ要るか：案件562件のうち556件は広告の取込から自動でできたもので、
  * 企業の説明・完成品・作業内容・見学メモがすべて空だった。
  * 材料が無いまま原稿を書かせても、前の広告の言い換えにしかならない。
  *
  * 考え方
- *   ・営業はシステムを開かない。メールやLINEで書いて送ってくる前提にする
+ *   ・書く人はシステムを開かない。手元で書いて送ってくる前提にする
+ *     （営業とはかぎらない。現場を見た人なら誰でも書けるようにしておく）
  *   ・だから「ラベル：値」を並べただけの、どこにでも貼れる書式にした
  *   ・貼ったら、どの欄に何が入るかを必ず見せてから保存する（いきなり書き換えない）
  *   ・初期は「空欄だけ埋める」。すでに入っている値は、明示的に許すまで触らない
@@ -76,7 +77,7 @@ function intakePath(f, pi) {
   return f.path;
 }
 
-/* 営業に送る白紙の書式 */
+/* 渡す用の、白紙の記入フォーマット */
 function intakeTemplate() {
   const sec = (title, list) => `━━━ ${title} ━━━\n` + list.map(f =>
     `${f.label}：\n　（${f.hint || ''}${f.hint ? '／' : ''}例：${String(f.ex).replace(/\n/g, ' ／ ')}）`).join('\n');
@@ -188,15 +189,16 @@ function viewIntake() {
   /* 見た目は求人作成の画面とそろえる（.awpage の余白とテキスト欄の体裁を借りる） */
   return `<div class="awpage">
   <div class="pagehead"><div><div class="eyebrow">INTAKE</div><h1>企業情報の取込</h1></div>
-    <span class="sub">営業からもらった企業情報を、案件に流し込みます</span></div>
+    <span class="sub">記入してもらった企業情報を、案件に流し込みます</span></div>
   ${caseSubnav('intake')}
 
   <div class="panel">
-    <div class="row"><h3 style="margin:0">1. 営業に送る書式</h3><span class="spacer"></span>
-      <button class="btn" data-act="itcopyfmt">書式をコピー</button></div>
-    <p>この書式をメールやLINEで送って、埋めて返してもらってください。
+    <div class="row"><h3 style="margin:0">1. 記入フォーマット</h3><span class="spacer"></span>
+      <button class="btn" data-act="itdlfmt">フォーマットをダウンロード</button>
+      <button class="btn" data-act="itcopyfmt">コピー</button></div>
+    <p>このフォーマットを、現場を見た人に渡して埋めてもらってください。
       最低限の${intakeReq().length}項目だけでも、原稿の中身がはっきり変わります。</p>
-    <details><summary class="small muted">書式の中身を見る</summary>
+    <details><summary class="small muted">フォーマットの中身を見る</summary>
       <pre class="prompt" id="it-fmt" style="margin-top:10px">${esc(intakeTemplate())}</pre></details>
   </div>
 
@@ -215,8 +217,8 @@ function viewIntake() {
   </div>
 
   <div class="panel">
-    <h3>3. 返ってきた内容を貼る</h3>
-    <p>営業から返ってきた文章を、まるごと貼ってください。書式どおりでなくても、「項目名：値」の行は拾います。</p>
+    <h3>3. 記入された内容を貼る</h3>
+    <p>返ってきた文章を、まるごと貼ってください。フォーマットどおりでなくても、「項目名：値」の行は拾います。</p>
     <textarea id="it-text" rows="10" placeholder="企業の説明：床材・壁紙など内装材のメーカー&#10;完成品・用途：…">${esc(I.text)}</textarea>
     <label class="awopt" style="margin-top:10px"><input type="checkbox" id="it-overwrite"${I.overwrite ? ' checked' : ''}>
       <span><b>すでに入っている値も上書きする</b>ふだんは空いている欄だけ埋めます</span></label>
@@ -225,10 +227,10 @@ function viewIntake() {
   ${!c || !plan ? '' : `<div class="panel">
     <div class="row"><h3 style="margin:0">4. 入る内容を確かめる</h3><span class="spacer"></span>
       <button class="btn primary" data-act="itsave"${willWrite.length ? '' : ' disabled'}>${willWrite.length}項目を保存する</button></div>
-    ${gotNone ? '<div class="banner warn">「項目名：値」の行が見つかりませんでした。書式の項目名と合っているか確かめてください。</div>' : ''}
+    ${gotNone ? '<div class="banner warn">「項目名：値」の行が見つかりませんでした。フォーマットの項目名と合っているか確かめてください。</div>' : ''}
     ${parsed.__unknown && parsed.__unknown.length ? `<div class="banner warn">
       知らない項目名がありました：<b>${parsed.__unknown.map(esc).join('・')}</b>。
-      この行は取り込みません。書式の項目名に合わせるか、「その他」にまとめてください。</div>` : ''}
+      この行は取り込みません。フォーマットの項目名に合わせるか、「その他」にまとめてください。</div>` : ''}
     ${willWrite.length ? `<table class="list"><thead><tr><th>項目</th><th>いまの値</th><th>入る値</th><th>扱い</th></tr></thead>
       <tbody>${willWrite.map(row).join('')}</tbody></table>` : ''}
     ${skipped.length ? `<details style="margin-top:12px"><summary class="small muted">取り込まないもの ${skipped.length}件</summary>
@@ -267,19 +269,23 @@ async function intakeSave() {
   const plan = intakePlan(c, intakeParse(I.text), pi, I.overwrite).filter(x => x.write);
   if (!plan.length) { toast('取り込む内容がありません', 'warn'); return; }
   await mutate(c.id, x => { plan.forEach(p => setp(x, p.path, p.next)); },
-    `営業からの企業情報を取り込み（${plan.map(p => p.f.label).join('・')}）`);
+    `企業情報を取り込み（${plan.map(p => p.f.label).join('・')}）`);
   I.text = '';
   rerender();
   toast(`${plan.length}項目を取り込みました`);
 }
 
 async function intakeCopyFormat() {
-  const el = $('#it-fmt');
-  const text = el ? el.textContent : intakeTemplate();
   try {
-    await navigator.clipboard.writeText(text);
-    toast('書式をコピーしました。営業に送ってください');
+    await navigator.clipboard.writeText(intakeTemplate());
+    toast('フォーマットをコピーしました');
   } catch (e) {
-    toast('コピーできませんでした。書式の中身を開いて、手で選んでコピーしてください', 'warn');
+    toast('コピーできませんでした。フォーマットの中身を開いて、手で選んでコピーしてください', 'warn');
   }
+}
+
+/* メモ帳やExcelで開いても文字化けしないよう、先頭にBOMを付けて保存する */
+function intakeDownloadFormat() {
+  saveFile('企業情報シート.txt', '﻿' + intakeTemplate().replace(/\n/g, '\r\n'), 'text/plain;charset=utf-8');
+  toast('企業情報シート.txt を保存しました');
 }
