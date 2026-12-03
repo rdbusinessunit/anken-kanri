@@ -19,8 +19,56 @@
 /* req: true が「最低限これだけは」。原稿の型がこれ無しには成立しない項目。
    path は案件データの場所。'職種' は職種ごとの欄（選んだ職種に入る）。
    kind: 'num' は数字、'opt' は決まった選択肢、省略は自由記述。 */
+/* 「8:15〜16:45 休憩45分 ／ 20:15〜4:45 休憩45分」のような1行を、勤務時間の欄に分ける。
+   交替は ／ や 、 で区切ってもらう。欄が足りないときは、足りない分が新しい勤務として増える */
+function ixShifts(v, pi) {
+  const out = [];
+  /* 全角で打たれることが多いので、数字だけ半角にそろえてから読む */
+  const half = String(v).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  half.split(/[／/、,]+/).map(s => s.trim()).filter(Boolean).forEach((s, i) => {
+    const t = s.match(/(\d{1,2})\s*[:：]\s*(\d{2})\s*[~〜\-－―ー]+\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+    if (!t) return;
+    const hm = (h, m) => `${+h}:${m}`;
+    const b = s.match(/休憩\s*(\d{1,3})/);
+    out.push({ path: `positions.${pi}.shifts.${i}.start`, next: hm(t[1], t[2]), show: `勤務${i + 1} 開始` });
+    out.push({ path: `positions.${pi}.shifts.${i}.end`, next: hm(t[3], t[4]), show: `勤務${i + 1} 終了` });
+    if (b) out.push({ path: `positions.${pi}.shifts.${i}.breakMin`, next: b[1], show: `勤務${i + 1} 休憩(分)` });
+  });
+  return out;
+}
+
+/* 「18〜45」「18歳以上」「不問」などを、年齢の下限・上限に分ける */
+function ixAges(v, pi) {
+  const s = String(v).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  if (/不問|制限なし|特になし|^なし$/.test(s)) return [];
+  const r = s.match(/(\d{1,2})\s*歳?\s*[~〜\-－―ー]+\s*(\d{1,2})/);
+  if (r) return [
+    { path: `positions.${pi}.ageMin`, next: r[1], show: '年齢 下限' },
+    { path: `positions.${pi}.ageMax`, next: r[2], show: '年齢 上限' }];
+  const one = s.match(/(\d{1,2})\s*歳?\s*(以上|まで|以下)/);
+  if (one) return [{
+    path: `positions.${pi}.${one[2] === '以上' ? 'ageMin' : 'ageMax'}`,
+    next: one[1], show: one[2] === '以上' ? '年齢 下限' : '年齢 上限',
+  }];
+  return [];
+}
+
 const INTAKE_FIELDS = [
   /* ===== 最低限 ===== */
+  /* まず条件まわり。現場を見ていなくても書けるので、ここから埋めてもらう */
+  { label: '時給', pos: 'pay', kind: 'num', req: true, group: '条件',
+    hint: '数字だけ。幅があるなら下限', ex: '1400' },
+  { label: '勤務地', path: 'company.address', req: true, group: '条件',
+    hint: '市町村まで', ex: '茨城県土浦市中村西根' },
+  { label: '勤務時間', req: true, group: '条件', expand: ixShifts,
+    done: (c, pi) => (c.positions[pi].shifts || []).some(s => filled(s.start) && filled(s.end)),
+    hint: '開始〜終了と休憩。交替なら ／ で区切る', ex: '8:15〜16:45 休憩45分 ／ 20:15〜4:45 休憩45分' },
+  { label: '年齢（提案可能年齢）', req: true, group: '条件', expand: ixAges,
+    done: (c, pi) => filled(c.positions[pi].ageMin) || filled(c.positions[pi].ageMax),
+    hint: '下限〜上限。制限がなければ「不問」', ex: '18〜45' },
+  { label: '性別（提案可能）', pos: 'sex', kind: 'opt', opts: () => OPT.sex, req: true, group: '条件',
+    hint: '男性・女性・不問のどれか', ex: '不問' },
+
   { label: '企業の説明', path: 'company.description', req: true, group: '会社のこと',
     hint: '何をつくっている会社か。1行で', ex: '床材・壁紙など内装材のメーカー' },
   { label: '完成品・用途', pos: 'product', req: true, group: '仕事の中身',
@@ -129,26 +177,41 @@ function intakeParse(text) {
    保存する前に必ずこれを画面に出す */
 function intakePlan(c, parsed, pi, overwrite) {
   const plan = [];
+  /* 1つの記入が複数の欄に分かれるもの（勤務時間・年齢）は、分かれた先ごとに1行出す。
+     どこに何が入るかを隠さないため */
+  const pushOne = (f, path, next, show) => {
+    const cur = String(get(c, path) ?? '');
+    const label = show ? `${f.label}（${show}）` : f.label;
+    if (String(cur).trim() === String(next).trim()) { plan.push({ f, label, path, cur, next, skip: '同じ値です' }); return; }
+    if (cur && !overwrite) { plan.push({ f, label, path, cur, next, skip: 'すでに入っています' }); return; }
+    plan.push({ f, label, path, cur, next, write: true });
+  };
   for (const f of INTAKE_FIELDS) {
     const v = parsed[f.label];
     if (v === undefined) continue;
+    if (f.expand) {
+      const parts = f.expand(v, pi);
+      if (!parts.length) plan.push({ f, label: f.label, path: '', cur: '', next: v, skip: '読み取れませんでした（書き方・例を見てください）' });
+      else parts.forEach(p => pushOne(f, p.path, p.next, p.show));
+      continue;
+    }
     const path = intakePath(f, pi);
     const cur = f.path === 'merit.notes' ? String(get(c, path) || '') : String(get(c, path) ?? '');
     let next = v, note = '';
     if (f.kind === 'num') {
       const n = String(v).replace(/[^\d.]/g, '');
-      if (!n) { plan.push({ f, path, cur, next: '', skip: '数字が読み取れません' }); continue; }
+      if (!n) { plan.push({ f, label: f.label, path, cur, next: '', skip: '数字が読み取れません' }); continue; }
       next = n;
     } else if (f.kind === 'opt') {
       const opts = f.opts();
       const exact = opts.find(o => o === v);
       const near = exact || opts.find(o => o.includes(v) || v.includes(o));
-      if (!near) { plan.push({ f, path, cur, next: '', skip: `決まった選択肢にありません（${opts.slice(0, 3).join('・')}…）` }); continue; }
+      if (!near) { plan.push({ f, label: f.label, path, cur, next: '', skip: `決まった選択肢にありません（${opts.slice(0, 3).join('・')}…）` }); continue; }
       next = near; if (!exact) note = `「${v}」を「${near}」として取り込みます`;
     }
-    if (String(cur).trim() === String(next).trim()) { plan.push({ f, path, cur, next, skip: '同じ値です' }); continue; }
-    if (cur && !overwrite) { plan.push({ f, path, cur, next, skip: 'すでに入っています' }); continue; }
-    plan.push({ f, path, cur, next, note, write: true });
+    if (String(cur).trim() === String(next).trim()) { plan.push({ f, label: f.label, path, cur, next, skip: '同じ値です' }); continue; }
+    if (cur && !overwrite) { plan.push({ f, label: f.label, path, cur, next, skip: 'すでに入っています' }); continue; }
+    plan.push({ f, label: f.label, path, cur, next, note, write: true });
   }
   return plan;
 }
@@ -182,7 +245,7 @@ function viewIntake() {
   const gotNone = parsed && !Object.keys(parsed).length;
 
   const row = x => `<tr${x.write ? '' : ' class="muted"'}>
-    <td>${esc(x.f.label)}${x.f.req ? ' <span class="chip warn plain">最低限</span>' : ''}</td>
+    <td>${esc(x.label || x.f.label)}${x.f.req ? ' <span class="chip warn plain">最低限</span>' : ''}</td>
     <td class="small">${x.cur ? esc(String(x.cur).slice(0, 40)) : '<span class="muted">（空）</span>'}</td>
     <td class="small">${x.write ? `<b>${esc(String(x.next).slice(0, 60))}</b>` : '<span class="muted">—</span>'}</td>
     <td class="small muted">${esc(x.skip || x.note || (x.cur ? '上書き' : '新しく入れる'))}</td></tr>`;
@@ -246,9 +309,9 @@ function viewIntake() {
       <tbody>${skipped.map(row).join('')}</tbody></table></details>` : ''}
     ${(() => {
       const still = intakeReq().filter(f => {
-        const v = get(c, intakePath(f, pi));
-        const w = willWrite.find(x => x.f.label === f.label);
-        return !w && !filled(v);
+        if (willWrite.some(x => x.f.label === f.label)) return false;
+        /* 複数の欄に分かれるものは、それぞれの欄を見て判断する */
+        return f.done ? !f.done(c, pi) : !filled(get(c, intakePath(f, pi)));
       }).map(f => f.label);
       return still.length ? `<div class="banner warn" style="margin-top:12px">保存しても、最低限の
         <b>${still.map(esc).join('・')}</b> がまだ空のままです。</div>` : '';
