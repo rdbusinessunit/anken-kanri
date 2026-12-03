@@ -104,7 +104,8 @@ function intakeParse(text) {
     buf = [];
   };
   for (const raw of lines) {
-    const line = raw.replace(/^[━─\-\s]*/, '');
+    /* Excelから2列ぶんコピーして貼ると「項目名〈タブ〉値」になる。コロンと同じに扱う */
+    const line = raw.replace(/^[━─\-\s]*/, '').replace(/^([^\t]{1,24}?)\t+/, '$1：');
     const m = line.match(/^(.{1,24}?)\s*[：:]\s*(.*)$/);
     const head = m ? m[1].trim() : '';
     const hit = m && labels.find(l => l === head);
@@ -194,11 +195,13 @@ function viewIntake() {
 
   <div class="panel">
     <div class="row"><h3 style="margin:0">1. 記入フォーマット</h3><span class="spacer"></span>
-      <button class="btn" data-act="itdlfmt">フォーマットをダウンロード</button>
-      <button class="btn" data-act="itcopyfmt">コピー</button></div>
+      <button class="btn primary" data-act="itdlxlsx">Excelをダウンロード</button>
+      <button class="btn" data-act="itdlfmt">テキストをダウンロード</button>
+      <button class="btn ghost" data-act="itcopyfmt">コピー</button></div>
     <p>このフォーマットを、現場を見た人に渡して埋めてもらってください。
+      Excelは<b>B列に書いてもらうだけ</b>です。記入後のファイルは、下の3でそのまま読み込めます。
       最低限の${intakeReq().length}項目だけでも、原稿の中身がはっきり変わります。</p>
-    <details><summary class="small muted">フォーマットの中身を見る</summary>
+    <details><summary class="small muted">フォーマットの中身を見る（テキスト版）</summary>
       <pre class="prompt" id="it-fmt" style="margin-top:10px">${esc(intakeTemplate())}</pre></details>
   </div>
 
@@ -217,8 +220,13 @@ function viewIntake() {
   </div>
 
   <div class="panel">
-    <h3>3. 記入された内容を貼る</h3>
-    <p>返ってきた文章を、まるごと貼ってください。フォーマットどおりでなくても、「項目名：値」の行は拾います。</p>
+    <h3>3. 記入された内容を読み込む</h3>
+    <div class="row" style="margin-bottom:10px">
+      <label class="btn primary" for="it-file" tabindex="0">記入済みファイルを選ぶ</label>
+      <input type="file" id="it-file" accept=".xlsx,.xls,.txt,.csv,text/plain" hidden>
+      <span class="small muted">Excel（.xlsx）でもテキストでも読めます</span></div>
+    <p>ファイルがないときは、返ってきた文章をそのまま下に貼ってください。
+      フォーマットどおりでなくても、「項目名：値」の行は拾います。Excelから2列ぶんコピーして貼っても読めます。</p>
     <textarea id="it-text" rows="10" placeholder="企業の説明：床材・壁紙など内装材のメーカー&#10;完成品・用途：…">${esc(I.text)}</textarea>
     <label class="awopt" style="margin-top:10px"><input type="checkbox" id="it-overwrite"${I.overwrite ? ' checked' : ''}>
       <span><b>すでに入っている値も上書きする</b>ふだんは空いている欄だけ埋めます</span></label>

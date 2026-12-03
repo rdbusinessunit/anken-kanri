@@ -136,6 +136,7 @@ document.addEventListener('change', e => {
      画面は20秒ごとに作り直されるので、「設定を保存」まで持ち越すと選択が消えてしまう。 */
   if (t.dataset.awf) { const A = awState(); (A.fields = A.fields || {})[t.dataset.awf] = t.value; rerender(); return; }
   if (t.id && t.id.startsWith('aw-')) { awChange(t); return; }
+  if (t.id === 'it-file' && t.files[0]) { intakeLoadFile(t.files[0]); t.value = ''; return; }
   if (t.id && t.id.startsWith('it-')) { intakeChange(t); return; }
   if (t.dataset.lf) { saveLineFriend(t.dataset.lf).catch(e => { console.error(e); toast('保存できませんでした', 'warn'); }); return; }
   if (t.id === 'adsin' && t.files.length) { loadAdFiles([...t.files]).catch(e => { console.error(e); impState().busy = ''; toast('読み込めませんでした', 'warn'); rerender(); }); return; }
@@ -279,6 +280,7 @@ const ACT = {
   itsave: () => intakeSave(),
   itcopyfmt: () => intakeCopyFormat(),
   itdlfmt: () => intakeDownloadFormat(),
+  itdlxlsx: () => intakeDownloadXlsx(),
   kbnamesave: () => kbNameSave(),
   adsort(b) { S.adf.sort = b.dataset.v; rerender(); },
   adst(b) { S.adf.st = b.dataset.v; rerender(); },
