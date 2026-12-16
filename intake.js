@@ -44,7 +44,9 @@ function ixShifts(v, pi) {
 /* 「18〜45」「18歳以上」「不問」などを、年齢の下限・上限に分ける */
 function ixAges(v, pi) {
   const s = String(v).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
-  if (/不問|制限なし|特になし|^なし$/.test(s)) return [];
+  /* 「不問」はわざと制限を書いていない。読み取れなかったのとは違うので、
+     null を返して「何も入れないのが正解」だと伝える（[] は読み取れなかったの意味） */
+  if (/不問|制限なし|特になし|^なし$/.test(s)) return null;
   const r = s.match(new RegExp(`(\\d{1,2})\\s*歳?\\s*${IX_TO}+\\s*(\\d{1,2})`));
   if (r) return [
     { path: `positions.${pi}.ageMin`, next: r[1], show: '年齢 下限' },
@@ -181,6 +183,8 @@ function intakeParse(text) {
    保存する前に必ずこれを画面に出す */
 function intakePlan(c, parsed, pi, overwrite) {
   const plan = [];
+  /* 決まった欄に入れられなかった言葉。最後にまとめて特記事項へ回す */
+  const spill = [];
   /* 1つの記入が複数の欄に分かれるもの（勤務時間・年齢）は、分かれた先ごとに1行出す。
      どこに何が入るかを隠さないため */
   const pushOne = (f, path, next, show) => {
@@ -195,8 +199,14 @@ function intakePlan(c, parsed, pi, overwrite) {
     if (v === undefined) continue;
     if (f.expand) {
       const parts = f.expand(v, pi);
-      if (!parts.length) plan.push({ f, label: f.label, path: '', cur: '', next: v, skip: '読み取れませんでした（書き方・例を見てください）' });
-      else parts.forEach(p => pushOne(f, p.path, p.next, p.show));
+      /* null は「わざと何も入れない」（不問など）。[] は「読み取れなかった」 */
+      if (parts === null) { plan.push({ f, label: f.label, path: '', cur: '', next: v, skip: '制限なしとして、何も入れません' }); continue; }
+      if (parts.length) { parts.forEach(p => pushOne(f, p.path, p.next, p.show)); continue; }
+      /* 形が決まった欄に入れられなかったときは、書かれた言葉を捨てずに特記事項へ回す。
+         「5時から16時の間で8時間のシフト制」のように、開始と終了では表せない書き方があるため。
+         黙って消すと、現場が書いてくれたことが原稿に出てこなくなる。
+         複数あっても潰し合わないよう、いったん集めて最後に1回だけ書く */
+      spill.push(`${f.label}：${v}`);
       continue;
     }
     const path = intakePath(f, pi);
@@ -219,6 +229,17 @@ function intakePlan(c, parsed, pi, overwrite) {
     if (String(cur).trim() === String(next).trim()) { plan.push({ f, label: f.label, path, cur, next, skip: '同じ値です' }); continue; }
     if (cur && !overwrite) { plan.push({ f, label: f.label, path, cur, next, skip: 'すでに入っています' }); continue; }
     plan.push({ f, label: f.label, path, cur, next, note, write: true });
+  }
+  if (spill.length) {
+    const cur = String(get(c, 'merit.notes') || '');
+    const add = spill.filter(l => !cur.includes(l));
+    if (add.length) {
+      plan.push({
+        f: { label: '特記事項' }, label: '特記事項へ回すもの', path: 'merit.notes',
+        cur: cur ? '（いまの特記事項に足す）' : '', next: [cur, ...add].filter(Boolean).join('\n'),
+        write: true, note: add.join(' ／ ') + ' を、開始と終了の形にできなかったので言葉のまま残します',
+      });
+    }
   }
   return plan;
 }
