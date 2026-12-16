@@ -83,6 +83,27 @@ function intakeReadCsv(text) {
   return out.join('\n');
 }
 
+/* 「現場 / 項目 / 記入欄」の3列で並んだ表（足りない項目だけのCSV）かどうか。
+   そうなら現場ごとにまとめて、シートを読んだときと同じ形で返す */
+function ifPickFlat(rows) {
+  const labels = new Set(INTAKE_FIELDS.map(f => f.label));
+  const by = {};
+  let hits = 0;
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length < 3) continue;
+    const site = String(r[0] == null ? '' : r[0]).trim();
+    const label = String(r[1] == null ? '' : r[1]).trim();
+    const val = String(r[2] == null ? '' : r[2]).trim();
+    if (!site || !labels.has(label)) continue;
+    hits++;
+    if (!val) continue;
+    (by[site] = by[site] || []).push(`${label}：${val}`);
+  }
+  /* 項目名が載った行がいくつもあって初めて、この形だと判断する */
+  if (hits < 2) return null;
+  return Object.entries(by).map(([name, lines]) => ({ name, text: lines.join('\n'), n: lines.length }));
+}
+
 /* ===== 記入済みのExcelも受け取れるようにしておく =====
    CSVを配っても、Excelで開いて「名前を付けて保存」すると .xlsx で返ってくる。
    xlsx は中身が zip なので、JSZip（xlsxfill.js と同じものを借りる）でほどいて読む */
@@ -174,20 +195,31 @@ async function intakeLoadFile(file) {
     if (/\.xlsx?$/i.test(file.name)) {
       const book = await intakeReadBook(file);
       if (!book.length) throw new Error('記入された項目が見つかりません');
-      I.book = book;
+      I.book = book; I.merge = false;
       if (book.length > 1) {
         /* 派遣先ごとにシートが分かれている。シート名がそのまま現場の名前になる */
         I.text = '';
         rerender();
-        toast(`${book.length}枚のシートを読み込みました。1枚ずつ案件を選んでください`);
+        toast(`${book.length}枚のシートを読み込みました`);
         return;
       }
       I.book = null;
       I.text = book[0].text;
     } else {
       const text = ifDecode(await file.arrayBuffer());
-      /* CSVなら表として読む。ふつうのテキストなら、そのまま貼り付け欄に入れる */
-      I.text = /\.csv$/i.test(file.name) || /^[^\n]*,/.test(text) ? intakeReadCsv(text) : text;
+      const rows = /\.csv$/i.test(file.name) || /^[^\n]*,/.test(text) ? parseCSV(text) : null;
+      /* 「現場 / 項目 / 記入欄」で並んでいたら、足りない項目を埋めて返してもらった表。
+         いまの内容に足す形で取り込む */
+      const flat = rows ? ifPickFlat(rows) : null;
+      if (flat) {
+        if (!flat.length) throw new Error('記入された項目が見つかりません');
+        I.book = flat; I.merge = true; I.text = '';
+        rerender();
+        toast(`${flat.length}件の現場ぶんを読み込みました（いまの内容に足します）`);
+        return;
+      }
+      I.book = null; I.merge = false;
+      I.text = rows ? intakeReadCsv(text) : text;
     }
     rerender();
     toast(`${file.name} から ${I.text.split('\n').length}項目を読み込みました`);

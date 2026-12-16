@@ -227,7 +227,7 @@ const intakeState = () => (S.intake = S.intake || {
   /* 貼り付けの下書きと、その現場の名前 */
   text: '', name: '',
   /* 派遣先ごとにシートが分かれたブックを読んだとき */
-  book: null,
+  book: null, merge: false,
   /* 一覧の絞り込みと、1件を直しているときの中身 */
   q: '', editId: '', edit: null,
 });
@@ -251,14 +251,44 @@ const siteReqMissing = s => intakeReq()
 /* 名前をそのままIDにする。同じシートを読み直したら上書きされてほしいため */
 const siteId = name => String(name || '').trim();
 
-async function siteSave(name, fields, quiet) {
+/* merge を立てると、いま入っている内容に足す（書かれていない項目は消さない）。
+   足りない項目だけを集めたCSVを読み戻すときに使う。
+   シートをまるごと読み直すときは merge なし＝書かれたものがその現場の全部になる */
+async function siteSave(name, fields, opt) {
+  const o = opt === true ? { quiet: true } : (opt || {});
   const id = siteId(name);
   if (!id) { toast('名前がありません', 'warn'); return false; }
-  const clean = {};
-  INTAKE_FIELDS.forEach(f => { const v = String(fields[f.label] || '').trim(); if (v) clean[f.label] = v; });
-  await Store.put('sites', id, { id, name: id, fields: clean, updatedAt: nowISO(), updatedBy: S.me || '' });
-  if (!quiet) toast(`「${id}」を保存しました`);
+  const now = o.merge ? { ...((S.sites[id] || {}).fields || {}) } : {};
+  INTAKE_FIELDS.forEach(f => {
+    const v = String(fields[f.label] || '').trim();
+    if (v) now[f.label] = v; else if (!o.merge) delete now[f.label];
+  });
+  await Store.put('sites', id, { id, name: id, fields: now, updatedAt: nowISO(), updatedBy: S.me || '' });
+  if (!o.quiet) toast(`「${id}」を保存しました`);
   return true;
+}
+
+/* 足りない最低限の項目だけを並べたCSV。
+   31枚のブックを開き直してもらうより、この1枚を埋めてもらうほうが早い。
+   読み戻すときは、いまの内容に足す（ほかの項目は消えない） */
+function intakeMissingCsv() {
+  const rows = [['現場', '項目', '記入欄', '書き方・例']];
+  siteList().forEach(s => {
+    intakeReq().forEach(f => {
+      if (String((s.fields || {})[f.label] || '').trim()) return;
+      rows.push([s.name, f.label, '', ifHint(f)]);
+    });
+  });
+  return rows;
+}
+
+function intakeDownloadMissing() {
+  const rows = intakeMissingCsv();
+  if (rows.length < 2) { toast('足りない項目はありません', 'warn'); return; }
+  const q = v => (/[",\r\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v);
+  saveFile('現場情報_足りない項目.csv',
+    '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
+  toast(`${rows.length - 1}件の空欄を書き出しました`);
 }
 
 /* ===== 画面 ===== */
@@ -318,19 +348,25 @@ function viewIntake() {
   </div>
 
   ${!book ? '' : `<div class="panel">
-    <div class="row"><h3 style="margin:0">読み込んだシート（${book.length}枚）</h3><span class="spacer"></span>
-      <button class="btn primary" data-act="itsavebook">${book.filter(b => b.n >= 3).length}枚をまとめて保存</button>
+    <div class="row"><h3 style="margin:0">${I.merge ? '読み込んだ追記ぶん' : '読み込んだシート'}（${book.length}件）</h3><span class="spacer"></span>
+      <button class="btn primary" data-act="itsavebook">${I.merge
+        ? `${book.length}件に反映する` : `${book.filter(b => b.n >= 3).length}枚をまとめて保存`}</button>
       <button class="btn ghost" data-act="itbookclear">やめる</button></div>
-    <p>シート名がそのまま現場の名前になります。すでに同じ名前があれば上書きします。
-      記入が1〜2項目のシートは、ひな形とみて保存しません。</p>
-    <table class="list"><thead><tr><th>シート（＝現場の名前）</th><th>記入</th><th>いまの状態</th></tr></thead><tbody>
+    <p>${I.merge
+      ? '足りない項目を埋めて返してもらった表です。<b>いまの内容に足します。</b>書かれていない項目は消えません。'
+      : 'シート名がそのまま現場の名前になります。同じ名前があれば、その現場の内容を<b>これで置きかえます。</b>記入が1〜2項目のシートは、ひな形とみて保存しません。'}</p>
+    <table class="list"><thead><tr><th>${I.merge ? '現場' : 'シート（＝現場の名前）'}</th><th>記入</th><th>いまの状態</th></tr></thead><tbody>
       ${book.map(b => {
         const name = b.name.trim();
         const cur = S.sites[siteId(name)];
-        return `<tr${b.n < 3 ? ' class="muted"' : ''}>
-          <td>${esc(name)}${b.n < 3 ? ' <span class="chip warn plain">ひな形とみて保存しません</span>' : ''}</td>
+        const thin = !I.merge && b.n < 3;
+        return `<tr${thin ? ' class="muted"' : ''}>
+          <td>${esc(name)}${thin ? ' <span class="chip warn plain">ひな形とみて保存しません</span>' : ''}</td>
           <td class="small muted">${b.n}項目</td>
-          <td class="small">${b.n < 3 ? '—' : cur ? '<span class="chip warn plain">上書きします</span>' : '<span class="chip ok plain">新しく保存</span>'}</td></tr>`;
+          <td class="small">${thin ? '—'
+            : I.merge ? (cur ? '<span class="chip ok plain">足します</span>'
+              : '<span class="chip warn plain">この名前の現場がありません</span>')
+            : cur ? '<span class="chip warn plain">置きかえます</span>' : '<span class="chip ok plain">新しく保存</span>'}</td></tr>`;
       }).join('')}
     </tbody></table>
   </div>`}
@@ -352,7 +388,11 @@ function viewIntake() {
 
   <div class="panel">
     <div class="row"><h3 style="margin:0">保存されている現場情報</h3><span class="spacer"></span>
+      ${sites.length ? '<button class="btn" data-act="itdlmiss">足りない項目だけ書き出す</button>' : ''}
       <input class="inp" id="it-q" data-itq value="${esc(I.q || '')}" placeholder="名前で探す" style="max-width:220px"></div>
+    ${sites.length ? `<p class="small muted">空いている最低限の項目だけを、1枚のCSVにまとめて書き出せます。
+      埋めて返してもらい、上の2で読み込むと、<b>いまの内容に足されます</b>（ほかの項目は消えません）。
+      シートを1枚ずつ開き直してもらうより早く済みます。</p>` : ''}
     ${!sites.length ? '<p class="small muted">まだありません。上の2で読み込んでください。</p>' : `
     <table class="list"><thead><tr><th>現場</th><th>記入</th><th>足りない最低限</th><th>更新</th><th></th></tr></thead><tbody>
       ${shown.map(s => {
@@ -395,16 +435,19 @@ async function intakeSavePaste() {
 async function intakeSaveBook() {
   const I = intakeState();
   if (needMe()) return;
-  const targets = (I.book || []).filter(b => b.n >= 3);
-  if (!targets.length) { toast('保存できるシートがありません', 'warn'); return; }
+  /* 追記ぶん（足りない項目を埋めて返してもらった表）は、項目が1つでも反映する。
+     シートをまるごと読んだときだけ、記入の少ないものをひな形として外す */
+  const targets = (I.book || []).filter(b => I.merge || b.n >= 3);
+  if (!targets.length) { toast('保存できるものがありません', 'warn'); return; }
   let ok = 0;
   for (const b of targets) {
-    try { if (await siteSave(b.name.trim(), intakeParse(b.text), true)) ok++; }
+    try { if (await siteSave(b.name.trim(), intakeParse(b.text), { quiet: true, merge: !!I.merge })) ok++; }
     catch (e) { console.error(e); toast(`「${b.name.trim()}」を保存できませんでした`, 'warn'); break; }
   }
-  I.book = null; I.text = '';
+  const wasMerge = !!I.merge;
+  I.book = null; I.merge = false; I.text = '';
   rerender();
-  toast(`${ok}件の現場情報を保存しました`);
+  toast(`${ok}件の現場情報を${wasMerge ? '更新' : '保存'}しました`);
 }
 
 function intakeEditOpen(id) {
