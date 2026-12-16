@@ -19,6 +19,10 @@
 /* req: true が「最低限これだけは」。原稿の型がこれ無しには成立しない項目。
    path は案件データの場所。'職種' は職種ごとの欄（選んだ職種に入る）。
    kind: 'num' は数字、'opt' は決まった選択肢、省略は自由記述。 */
+/* 「〜」として使われる記号。波ダッシュ（〜 U+301C）と全角チルダ（～ U+FF5E）は
+   見た目が同じで、Excelで打つと全角チルダになることが多い。どちらも受ける */
+const IX_TO = '[~〜～\\-－―ー]';
+
 /* 「8:15〜16:45 休憩45分 ／ 20:15〜4:45 休憩45分」のような1行を、勤務時間の欄に分ける。
    交替は ／ や 、 で区切ってもらう。欄が足りないときは、足りない分が新しい勤務として増える */
 function ixShifts(v, pi) {
@@ -26,7 +30,7 @@ function ixShifts(v, pi) {
   /* 全角で打たれることが多いので、数字だけ半角にそろえてから読む */
   const half = String(v).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
   half.split(/[／/、,]+/).map(s => s.trim()).filter(Boolean).forEach((s, i) => {
-    const t = s.match(/(\d{1,2})\s*[:：]\s*(\d{2})\s*[~〜\-－―ー]+\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+    const t = s.match(new RegExp(`(\\d{1,2})\\s*[:：]\\s*(\\d{2})\\s*${IX_TO}+\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})`));
     if (!t) return;
     const hm = (h, m) => `${+h}:${m}`;
     const b = s.match(/休憩\s*(\d{1,3})/);
@@ -41,7 +45,7 @@ function ixShifts(v, pi) {
 function ixAges(v, pi) {
   const s = String(v).replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
   if (/不問|制限なし|特になし|^なし$/.test(s)) return [];
-  const r = s.match(/(\d{1,2})\s*歳?\s*[~〜\-－―ー]+\s*(\d{1,2})/);
+  const r = s.match(new RegExp(`(\\d{1,2})\\s*歳?\\s*${IX_TO}+\\s*(\\d{1,2})`));
   if (r) return [
     { path: `positions.${pi}.ageMin`, next: r[1], show: '年齢 下限' },
     { path: `positions.${pi}.ageMax`, next: r[2], show: '年齢 上限' }];
@@ -205,7 +209,10 @@ function intakePlan(c, parsed, pi, overwrite) {
     } else if (f.kind === 'opt') {
       const opts = f.opts();
       const exact = opts.find(o => o === v);
-      const near = exact || opts.find(o => o.includes(v) || v.includes(o));
+      /* 「男女」「男女とも」と書かれることが多い。これは性別を問わないという意味なので
+         「不問」に寄せる。そのままだと選択肢に無くて落ちてしまう */
+      const alias = !exact && opts.includes('不問') && /^男女|^どちら|^両方/.test(v) ? '不問' : '';
+      const near = exact || alias || opts.find(o => o.includes(v) || v.includes(o));
       if (!near) { plan.push({ f, label: f.label, path, cur, next: '', skip: `決まった選択肢にありません（${opts.slice(0, 3).join('・')}…）` }); continue; }
       next = near; if (!exact) note = `「${v}」を「${near}」として取り込みます`;
     }
@@ -216,7 +223,32 @@ function intakePlan(c, parsed, pi, overwrite) {
   return plan;
 }
 
-const intakeState = () => (S.intake = S.intake || { kyoten: '', caseId: '', text: '', pi: 0, overwrite: false, done: false });
+const intakeState = () => (S.intake = S.intake || {
+  kyoten: '', caseId: '', text: '', pi: 0, overwrite: false,
+  /* 派遣先ごとにシートが分かれたブックを読んだときだけ使う */
+  book: null, bookAt: 0, bookDone: {},
+});
+
+/* シート名から案件を推す。迷いが出ないよう、ぴったり1件のときだけ推す。
+   同じ名前の案件が拠点違いで複数あることがあるので、そのときは人に選んでもらう */
+const ixNorm = s => String(s || '').replace(/[株式会社（）()\s　・㈱]/g, '').toLowerCase();
+function intakeGuessCase(sheetName) {
+  const q = ixNorm(sheetName);
+  const hit = Object.values(S.cases).map(normalizeCase).filter(c => ixNorm(caseName(c)) === q);
+  return hit.length === 1 ? hit[0] : null;
+}
+
+/* 読み込んだブックの中の1枚を、取り込む対象にする */
+function intakePickSheet(i) {
+  const I = intakeState();
+  if (!I.book || !I.book[i]) return;
+  I.bookAt = i;
+  I.text = I.book[i].text;
+  I.pi = 0;
+  const c = intakeGuessCase(I.book[i].name);
+  I.caseId = c ? c.id : '';
+  I.kyoten = c ? (c.kyoten || '拠点未設定') : '';
+}
 
 /* ===== 画面 ===== */
 
@@ -267,6 +299,26 @@ function viewIntake() {
     <details><summary class="small muted">フォーマットの中身を見る（テキスト版）</summary>
       <pre class="prompt" id="it-fmt" style="margin-top:10px">${esc(intakeTemplate())}</pre></details>
   </div>
+
+  ${!I.book ? '' : `<div class="panel">
+    <div class="row"><h3 style="margin:0">読み込んだシート（${I.book.length}枚）</h3><span class="spacer"></span>
+      <span class="small muted">取込済 ${Object.keys(I.bookDone).length} / ${I.book.length}</span>
+      <button class="btn sm ghost" data-act="itbookclear">やめる</button></div>
+    <p>派遣先ごとにシートが分かれています。1枚ずつ、入れる案件を確かめてから取り込んでください。
+      案件名がぴったり一致したシートだけ、案件を先に選んであります。</p>
+    <table class="list"><thead><tr><th>シート</th><th>記入</th><th>入れる案件</th><th></th></tr></thead><tbody>
+      ${I.book.map((b, i) => {
+        const g = intakeGuessCase(b.name);
+        const done = I.bookDone[b.name];
+        return `<tr${i === I.bookAt ? ' style="background:var(--accent-soft)"' : ''}>
+          <td>${esc(b.name.trim())}${b.n < 3 ? ' <span class="chip warn plain">ひな形かも</span>' : ''}</td>
+          <td class="small muted">${b.n}項目</td>
+          <td class="small">${done ? esc(done) : g ? esc(caseName(g)) : '<span class="muted">選んでください</span>'}</td>
+          <td>${done ? '<span class="chip ok plain">取込済</span>'
+            : `<button class="btn sm${i === I.bookAt ? ' primary' : ''}" data-act="itpick" data-i="${i}">${i === I.bookAt ? '選択中' : '開く'}</button>`}</td></tr>`;
+      }).join('')}
+    </tbody></table>
+  </div>`}
 
   <div class="panel">
     <h3>2. どの案件に入れますか</h3>
@@ -341,9 +393,17 @@ async function intakeSave() {
   if (!plan.length) { toast('取り込む内容がありません', 'warn'); return; }
   await mutate(c.id, x => { plan.forEach(p => setp(x, p.path, p.next)); },
     `企業情報を取り込み（${plan.map(p => p.f.label).join('・')}）`);
-  I.text = '';
+  if (I.book && I.book[I.bookAt]) {
+    /* ブックから読んでいるときは、済みの印を付けて次の未処理シートへ進む */
+    I.bookDone[I.book[I.bookAt].name] = caseName(c);
+    const next = I.book.findIndex(b => !I.bookDone[b.name]);
+    if (next >= 0) intakePickSheet(next); else { I.text = ''; I.caseId = ''; }
+  } else {
+    I.text = '';
+  }
   rerender();
-  toast(`${plan.length}項目を取り込みました`);
+  toast(`${plan.length}項目を取り込みました`
+    + (I.book ? `（${Object.keys(I.bookDone).length}/${I.book.length}枚）` : ''));
 }
 
 async function intakeCopyFormat() {

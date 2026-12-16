@@ -29,10 +29,12 @@ function unzip(buf) {
 const dec = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
   .replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)).replace(/&amp;/g, '&');
 
+/* Excelはふりがな（rPh）をセルの中に持っている。拾う前に落とす */
+const noRuby = x => String(x).replace(/<rPh[\s\S]*?<\/rPh>/g, '');
 function sharedStrings(xml) {
   if (!xml) return [];
   return [...xml.toString('utf8').matchAll(/<si>([\s\S]*?)<\/si>/g)]
-    .map(m => [...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => dec(x[1])).join(''));
+    .map(m => [...noRuby(m[1]).matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => dec(x[1])).join(''));
 }
 
 function sheetRows(xml, ss) {
@@ -45,7 +47,7 @@ function sheetRows(xml, ss) {
       const v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
       let val = '';
       if (t === 's') val = ss[+v] || '';
-      else if (t === 'inlineStr') val = [...inner.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => dec(x[1])).join('');
+      else if (t === 'inlineStr') val = [...noRuby(inner).matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => dec(x[1])).join('');
       else val = v == null ? '' : dec(v);
       cells[cm[1]] = val;
     }

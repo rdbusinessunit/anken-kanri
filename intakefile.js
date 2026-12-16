@@ -87,6 +87,12 @@ function intakeReadCsv(text) {
    CSVを配っても、Excelで開いて「名前を付けて保存」すると .xlsx で返ってくる。
    xlsx は中身が zip なので、JSZip（xlsxfill.js と同じものを借りる）でほどいて読む */
 
+/* Excelは、漢字を変換したときのふりがなをセルの中に一緒に持っている（rPh）。
+   そのまま文字を拾うと「土浦市紫ヶ丘ツチウラシムラサキガオカ」のようにくっついてしまうので、
+   文字を取り出す前にふりがなを落とす */
+const ifNoRuby = x => String(x).replace(/<rPh[\s\S]*?<\/rPh>/g, '');
+const ifText = x => [...ifNoRuby(x).matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(m => m[1]).join('');
+
 function ifParseSheet(sheetXml, shared) {
   const dec = s => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)).replace(/&amp;/g, '&');
@@ -100,7 +106,7 @@ function ifParseSheet(sheetXml, shared) {
       const v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
       let val = '';
       if (t === 's') val = shared[+v] || '';
-      else if (t === 'inlineStr' || t === 'str') val = [...inner.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => dec(x[1])).join('');
+      else if (t === 'inlineStr' || t === 'str') val = dec(ifText(inner));
       else val = v == null ? '' : dec(v);
       cells[colNum(cm[1])] = String(val).trim();
     }
@@ -109,13 +115,46 @@ function ifParseSheet(sheetXml, shared) {
   return rows;
 }
 
+/* シート名を順番どおりに取り出す。workbook.xml の並びが画面の並び */
+function ifSheetNames(workbookXml) {
+  return [...String(workbookXml).matchAll(/<sheet[^>]*name="([^"]*)"/g)]
+    .map(m => m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'").replace(/&amp;/g, '&'));
+}
+
+/* 1つのブックに派遣先ごとのシートが並んでいることがある。
+   シートごとに分けて返し、どのシートをどの案件に入れるかは人に選んでもらう */
+async function intakeReadBook(file) {
+  const JSZip = await loadJSZip();
+  const zip = await JSZip.loadAsync(file);
+  const ssFile = zip.file('xl/sharedStrings.xml');
+  const shared = ssFile ? ifShared(await ssFile.async('string')) : [];
+  const wb = zip.file('xl/workbook.xml');
+  const names = wb ? ifSheetNames(await wb.async('string')) : [];
+  const files = Object.keys(zip.files).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
+    .sort((a, b) => (+a.match(/(\d+)/)[1]) - (+b.match(/(\d+)/)[1]));
+  const out = [];
+  for (let i = 0; i < files.length; i++) {
+    const lines = ifPickRows(ifParseSheet(await zip.file(files[i]).async('string'), shared));
+    if (lines.length) out.push({ name: names[i] || `シート${i + 1}`, text: lines.join('\n'), n: lines.length });
+  }
+  return out;
+}
+
+function ifShared(xml) {
+  return [...String(xml).matchAll(/<si>([\s\S]*?)<\/si>/g)]
+    .map(m => ifText(m[1])
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+      .replace(/&#(\d+);/g, (m2, d) => String.fromCodePoint(+d)).replace(/&amp;/g, '&'));
+}
+
 async function intakeReadXlsx(file) {
   const JSZip = await loadJSZip();
   const zip = await JSZip.loadAsync(file);
   const ssFile = zip.file('xl/sharedStrings.xml');
   const shared = ssFile
     ? [...(await ssFile.async('string')).matchAll(/<si>([\s\S]*?)<\/si>/g)]
-      .map(m => [...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join('')
+      .map(m => ifText(m[1])
         .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
         .replace(/&#(\d+);/g, (m2, d) => String.fromCodePoint(+d)).replace(/&amp;/g, '&'))
     : [];
@@ -133,7 +172,21 @@ async function intakeLoadFile(file) {
   const I = intakeState();
   try {
     if (/\.xlsx?$/i.test(file.name)) {
-      I.text = await intakeReadXlsx(file);
+      const book = await intakeReadBook(file);
+      if (!book.length) throw new Error('記入された項目が見つかりません');
+      I.book = book; I.bookDone = {};
+      if (book.length > 1) {
+        /* 派遣先ごとにシートが分かれている。1枚ずつ案件を選んで取り込んでもらう。
+           記入が1〜2項目しかないシートはひな形のことが多いので、そこからは始めない
+           （一覧には出す。勝手に捨てると、書いたのに入らない事故になる） */
+        const first = book.findIndex(b => b.n >= 3);
+        intakePickSheet(first < 0 ? 0 : first);
+        rerender();
+        toast(`${book.length}枚のシートを読み込みました。1枚ずつ案件を選んでください`);
+        return;
+      }
+      I.book = null;
+      I.text = book[0].text;
     } else {
       const text = ifDecode(await file.arrayBuffer());
       /* CSVなら表として読む。ふつうのテキストなら、そのまま貼り付け欄に入れる */

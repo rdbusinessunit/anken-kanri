@@ -281,6 +281,8 @@ const ACT = {
   itcopyfmt: () => intakeCopyFormat(),
   itdlfmt: () => intakeDownloadFormat(),
   itdlcsv: () => intakeDownloadCsv(),
+  itpick: (b) => { intakePickSheet(+b.dataset.i); rerender(); },
+  itbookclear: () => { const I = intakeState(); I.book = null; I.text = ''; rerender(); },
   kbnamesave: () => kbNameSave(),
   adsort(b) { S.adf.sort = b.dataset.v; rerender(); },
   adst(b) { S.adf.st = b.dataset.v; rerender(); },
