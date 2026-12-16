@@ -205,8 +205,18 @@ const awState = () => (S.aw = S.aw || {
 });
 
 /* プロンプトに入れる案件情報。JSONのままだと人が確認できないので、読める日本語にする */
+/* 前の広告の文面かどうか。長い、飾り記号が並ぶ、電話番号が入っている、のどれか。
+   取込や貼り付けで、補足や職場環境の欄に広告がまるごと入っていることがある */
+function looksLikeAd(s) {
+  const v = String(s || '').trim();
+  if (!v) return false;
+  return v.length > 300 || /[━⭐✅⏩❗✊🔥🎉]/.test(v) || /0\d{1,3}-?\d{2,4}-?\d{4}/.test(v);
+}
+
 function briefText(c) {
   const L = [];
+  /* 事実の材料と、前の広告の文面を分けて集める */
+  const recycled = [];
   const put = (k, v) => { if (v !== '' && v != null && !(Array.isArray(v) && !v.length)) L.push(`${k}：${v}`); };
   put('案件名', caseName(c));
   put('拠点', c.kyoten);
@@ -230,7 +240,11 @@ function briefText(c) {
     put('  月収例', m.total ? `${m.total.toLocaleString()}円` : '');
     put('  勤務時間', p.shifts.filter(s => s.start).map(s => `${s.label} ${shiftText(s)}（休憩${s.breakMin}分）`).join(' / '));
     put('  残業', p.overtimeH ? `月${p.overtimeH}時間ほど` : '');
-    put('  仕事内容', detailText(p));
+    /* 補足に前の広告の文面がまるごと入っていることがある（取込や貼り付けの名残）。
+       それを事実の材料として渡すと、AIは新しく書かずに言い換えるだけになる。
+       条件の数字も食い違うので、下の「前回の広告の文面」に分けて、真似しないよう伝える */
+    put('  仕事内容', detailText(looksLikeAd(p.detail) ? { ...p, detail: '' } : p));
+    if (looksLikeAd(p.detail)) recycled.push(String(p.detail).trim());
     put('  作業姿勢', p.posture);
     put('  必要な資格', p.qualification);
     put('  年齢', (p.ageMin || p.ageMax) ? `${p.ageMin || ''}〜${p.ageMax || '上限なし'}` : '');
@@ -241,7 +255,8 @@ function briefText(c) {
   L.push('■ 休日・環境');
   put('  休日', c.work.holidays);
   put('  年間休日', c.hearing.annualHolidays);
-  put('  職場環境', c.hearing.environment);
+  if (looksLikeAd(c.hearing.environment)) recycled.push(String(c.hearing.environment).trim());
+  else put('  職場環境', c.hearing.environment);
   put('  設備', (c.facilities.checks || []).join('、'));
   const merits = meritLines(c);
   if (merits.length) { L.push('  職場の特徴：'); merits.forEach(x => L.push(`    ・${x}`)); }
@@ -285,6 +300,14 @@ function briefText(c) {
     L.push('');
     L.push('■ いま分かっている課題');
     iss.forEach(i => L.push(`  ［${i.area || 'その他'}］${i.text}`));
+  }
+
+  if (recycled.length) {
+    L.push('');
+    L.push('■ 前回の広告の文面（参考。ここから言い回しを写さないこと）');
+    L.push('  これは以前この案件で出していた広告です。事実の材料は上までで、ここは下書きではありません。');
+    L.push('  条件の数字が上と食い違うときは、上の案件データのほうが正しいものとして扱ってください。');
+    recycled.forEach(x => x.split('\n').forEach(line => L.push('  ' + line)));
   }
 
   return L.join('\n');
