@@ -390,7 +390,7 @@ function buildPrompt(c, o) {
 下の「書き方の型」と見本のとおりに、いちばん下の案件データから原稿を1件作ってください。`}
 
 # 誰に向けて書くか
-${personaPrompt(pRow, o.note)}
+${personaPrompt(pRow, o.note, c)}
 
 # 今回のねらい
 ${aim.label}

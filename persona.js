@@ -150,6 +150,38 @@ function scorePersona(row, facts, work) {
   return { score: hit.length * 2 + bonus, hit, miss, fit };
 }
 
+/* 選んだ人が案件と合っていないときの注意書き。
+   画面では「合わない」と色で出しているが、プロンプトに書いていないと、
+   AIが「仕事選びの希望にこたえろ」の指示を優先して、ありもしない条件を作ってしまう */
+function personaWarn(row, c) {
+  if (!row || !c) return '';
+  const work = caseWork(c);
+  const fit = scorePersona(row, caseFacts(c), work).fit;
+  const shift = work.dayOnly ? '日勤のみ' : work.night ? '夜勤や交替を含む' : '';
+  const w = pval(row, 'work');
+  const age = +pval(row, 'age');
+  const L = [];
+  if (!ageOK(c, age)) {
+    const r = (c.positions || []).filter(p => filled(p.ageMin) || filled(p.ageMax))
+      .map(p => (filled(p.ageMin) ? p.ageMin : '') + '〜' + (filled(p.ageMax) ? p.ageMax : '') + '歳')
+      .join('、');
+    L.push(`- この人の年齢（${age}歳）は、この案件の募集年齢（${r}）から外れています`);
+  }
+  if (fit === '合わない' && shift) {
+    L.push(`- この人の「希望の働き方（${w}）」は、この案件の勤務形態（${shift}）と合いません`);
+  } else if (fit === '要確認') {
+    L.push(`- この人の「希望の働き方（${w}）」が、この案件で通るかどうかは分かりません`);
+  }
+  if (!L.length) return '';
+  return '\n\n※ この人と案件が合わないところがあります。\n' + L.join('\n') + '\n'
+    + '- 合わないところを、合うかのように書かないでください。\n'
+    + '  案件データにない条件を足してつじつまを合わせるのは、いちばんやってはいけないことです\n'
+    + '- 上の「仕事選びの希望にこたえる一文を置く」より、こちらを優先してください\n'
+    + '- 案件データにある事実の中から、この人に届く別の良さを探して書いてください\n'
+    + '- それでも届かないと判断したときは、原稿のあとに\n'
+    + '  【このペルソナには合いません：理由】と1行だけ書いてください';
+}
+
 /* 絞り込みと並び替え。画面にそのまま出せる形で返す */
 function personaList(c, f, sortByFit) {
   if (!PERSONAS) return { rows: [], total: 0, hidden: 0, facts: new Map() };
@@ -175,7 +207,7 @@ const personaById = id => (PERSONAS ? PERSONAS.rows.find(r => pval(r, 'id') === 
 
 /* プロンプトに入れる「誰に向けて書くか」。
    いちばん効くのは「応募前の不安」と「応募の決め手」なので、そこは指示の形で書く */
-function personaPrompt(row, note) {
+function personaPrompt(row, note, c) {
   if (!row) {
     return '特定の層にしぼらない' + (note ? '\n' + note : '') + '\n'
       + '読む人が検索しているときの気持ち、迷う理由、決め手になるものを想像して書いてください。';
@@ -200,7 +232,8 @@ function personaPrompt(row, note) {
     + 'この人ひとりに向けて書いてください。たくさんの人に当てはまる書き方にしないこと。\n'
     + '- 「応募前の不安」は、原稿の中で先回りして消すこと。不安をあおる書き方はしない\n'
     + '- 「応募の決め手」にあたることが案件データにあるなら、必ず原稿に入れること\n'
-    + '- 「仕事選びの希望」に直接こたえる一文を、求人内容のはじめのほうに置くこと';
+    + '- 「仕事選びの希望」に直接こたえる一文を、求人内容のはじめのほうに置くこと'
+    + personaWarn(row, c);
 }
 
 /* ===== 画面 ===== */
