@@ -34,6 +34,10 @@ function ixShifts(v, pi) {
     if (!t) return;
     const hm = (h, m) => `${+h}:${m}`;
     const b = s.match(/休憩\s*(\d{1,3})/);
+    /* 「1直 7:00～15:00」のように時刻の前に名前が書いてあれば、それをシフト名にする。
+       書いていないときは入れない。案件側にもう入っている名前を、空で上書きしないため */
+    const lab = s.slice(0, t.index).replace(/[\s　:：]+$/, '').trim();
+    if (lab && lab.length <= 8) out.push({ path: `positions.${pi}.shifts.${i}.label`, next: lab, show: `勤務${i + 1} 名前` });
     out.push({ path: `positions.${pi}.shifts.${i}.start`, next: hm(t[1], t[2]), show: `勤務${i + 1} 開始` });
     out.push({ path: `positions.${pi}.shifts.${i}.end`, next: hm(t[3], t[4]), show: `勤務${i + 1} 終了` });
     if (b) out.push({ path: `positions.${pi}.shifts.${i}.breakMin`, next: b[1], show: `勤務${i + 1} 休憩(分)` });
@@ -68,7 +72,8 @@ const INTAKE_FIELDS = [
     hint: '市町村まで', ex: '茨城県土浦市中村西根' },
   { label: '勤務時間', req: true, group: '条件', expand: ixShifts,
     done: (c, pi) => (c.positions[pi].shifts || []).some(s => filled(s.start) && filled(s.end)),
-    hint: '開始〜終了と休憩。交替なら ／ で区切る', ex: '8:15〜16:45 休憩45分 ／ 20:15〜4:45 休憩45分' },
+    hint: '開始〜終了と休憩。交替なら ／ で区切る。日勤・夜勤・1直などの名前は時刻の前に書く',
+    ex: '日勤 8:15〜16:45 休憩45分 ／ 夜勤 20:15〜4:45 休憩45分' },
   { label: '年齢（提案可能年齢）', req: true, group: '条件', expand: ixAges,
     done: (c, pi) => filled(c.positions[pi].ageMin) || filled(c.positions[pi].ageMax),
     hint: '下限〜上限。制限がなければ「不問」', ex: '18〜45' },

@@ -238,7 +238,10 @@ function briefText(c) {
     if (w && w.ok != null) put('  一般賃金との差', `${Math.round(w.diff) >= 0 ? '+' : ''}${Math.round(w.diff)}円`);
     const m = monthly(p);
     put('  月収例', m.total ? `${m.total.toLocaleString()}円` : '');
-    put('  勤務時間', p.shifts.filter(s => s.start).map(s => `${s.label} ${shiftText(s)}（休憩${s.breakMin}分）`).join(' / '));
+    /* 名前の無いシフト（現場情報シートから作ったものなど）で undefined を出さない */
+    put('  勤務時間', p.shifts.filter(s => s.start).map(s =>
+      [s.label, shiftText(s), filled(s.breakMin) ? `（休憩${s.breakMin}分）` : '']
+        .filter(Boolean).join(' ').replace(' （', '（')).join(' / '));
     put('  残業', p.overtimeH ? `月${p.overtimeH}時間ほど` : '');
     /* 補足に前の広告の文面がまるごと入っていることがある（取込や貼り付けの名残）。
        それを事実の材料として渡すと、AIは新しく書かずに言い換えるだけになる。
