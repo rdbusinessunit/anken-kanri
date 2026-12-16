@@ -394,21 +394,37 @@ function noSheetList() {
   };
 }
 
-function intakeDownloadNoSheet() {
+function intakeDownloadNoSheet(ky) {
   const L = noSheetList();
   if (!L.total) { toast('Indeedの掲載実績がまだ読み込まれていません', 'warn'); return; }
   if (!L.miss.length) { toast('シートの無い企業はありません'); return; }
+  /* ky を渡すと、その拠点ぶんだけ。配る相手が拠点ごとに分かれるので */
+  const miss = ky ? L.miss.filter(r => (r.ky || '(不明)') === ky) : L.miss;
+  if (!miss.length) { toast(`${ky} にはありません`, 'warn'); return; }
   const rows = [['拠点', '企業名', '表示', 'クリック', '応募', '費用(円)', '掲載本数', 'CTR(%)', '備考', '広告での呼び名']];
-  L.miss.forEach(r => rows.push([
+  miss.forEach(r => rows.push([
     r.ky || '(不明)', r.name, r.imp, r.click, r.apply, r.cost, r.n,
     r.imp ? (r.click / r.imp * 100).toFixed(2) : '',
     nsNoName(r.name) ? '社名が分かりません（広告の呼び名がコードだけ）' : '',
     r.names.join(' / '),
   ]));
   const q = v => (/[",\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
-  saveFile('現場情報シートが無い企業.csv',
+  /* ファイル名に使えない文字は落とす */
+  const tag = ky ? '_' + String(ky).replace(/[\\/:*?"<>|]/g, '') : '';
+  saveFile(`現場情報シートが無い企業${tag}.csv`,
     '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
-  toast(`${L.miss.length}社を書き出しました`);
+  toast(`${ky ? ky + '：' : ''}${miss.length}社を書き出しました`);
+}
+
+/* 拠点ごとの件数。多い順にボタンを並べるため */
+function noSheetByKyoten(L) {
+  const m = new Map();
+  L.miss.forEach(r => {
+    const k = r.ky || '(不明)';
+    const o = m.get(k) || { ky: k, n: 0, imp: 0, cost: 0 };
+    o.n++; o.imp += r.imp; o.cost += r.cost; m.set(k, o);
+  });
+  return [...m.values()].sort((a, b) => b.cost - a.cost || b.n - a.n);
 }
 
 /* ===== 画面 ===== */
@@ -543,9 +559,13 @@ function noSheetPanel() {
   const top = L.miss.filter(r => !nsNoName(r.name)).slice(0, 10);
   return `<div class="panel">
     <div class="row"><h3 style="margin:0">シートが無い企業</h3><span class="spacer"></span>
-      ${L.miss.length ? '<button class="btn" data-act="itdlnosheet">一覧を書き出す</button>' : ''}</div>
+      ${L.miss.length ? '<button class="btn" data-act="itdlnosheet">全部まとめて書き出す</button>' : ''}</div>
     <p class="small muted">Indeedの掲載実績（${esc(L.period || '取得日不明')}）と、上のシートを突き合わせたものです。
       広告の呼び名から社名を取り出して照らしているので、取りこぼしはありえます。</p>
+    ${L.miss.length ? `<p class="small muted">拠点ごとに分けて書き出す（配る相手が分かれるとき）：</p>
+    <div class="row" style="gap:6px">${noSheetByKyoten(L).map(k => `
+      <button class="btn sm" data-act="itdlnosheet" data-ky="${esc(k.ky)}"
+        title="${esc(k.ky)}：${k.n}社・費用${Number(k.cost).toLocaleString('ja-JP')}円">${esc(k.ky)}（${k.n}社）</button>`).join('')}</div>` : ''}
     ${!L.miss.length ? '<p class="small muted">掲載中の企業は、すべてシートがあります。</p>' : `
     <table class="list"><thead><tr><th></th><th>社数</th><th>表示</th><th>費用</th><th>応募</th></tr></thead><tbody>
       <tr><td>シートあり</td><td>${L.nHave}</td><td>${yen(L.impHave)}</td><td>${yen(L.costHave)}円</td><td>${L.applyHave}</td></tr>

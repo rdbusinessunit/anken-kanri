@@ -285,7 +285,7 @@ const ACT = {
   itbookclear: () => { const I = intakeState(); I.book = null; I.merge = false; rerender(); },
   itsavebook: () => intakeSaveBook(),
   itdlmiss: () => intakeDownloadMissing(),
-  itdlnosheet: () => intakeDownloadNoSheet(),
+  itdlnosheet: (b) => intakeDownloadNoSheet(b.dataset.ky || ""),
   itsavepaste: () => intakeSavePaste(),
   ited: (b) => intakeEditOpen(b.dataset.id),
   itedsave: () => intakeEditSave(),
