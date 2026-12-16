@@ -138,8 +138,10 @@ document.addEventListener('change', e => {
   if (t.dataset.awf) { const A = awState(); (A.fields = A.fields || {})[t.dataset.awf] = t.value; rerender(); return; }
   if (t.id && t.id.startsWith('aw-')) { awChange(t); return; }
   if (t.id === 'it-file' && t.files[0]) { intakeLoadFile(t.files[0]); t.value = ''; return; }
+  if (t.id === 'al-file' && t.files[0]) { aliasLoadFile(t.files[0]); t.value = ''; return; }
   if (t.dataset.ited !== undefined) { intakeChange(t); return; }
-  if (t.id && t.id.startsWith('it-')) { intakeChange(t); return; }
+  if (t.id === "al-text") { intakeState().alias = t.value; return; }
+  if (t.id && t.id.startsWith("it-")) { intakeChange(t); return; }
   if (t.dataset.lf) { saveLineFriend(t.dataset.lf).catch(e => { console.error(e); toast('保存できませんでした', 'warn'); }); return; }
   if (t.id === 'adsin' && t.files.length) { loadAdFiles([...t.files]).catch(e => { console.error(e); impState().busy = ''; toast('読み込めませんでした', 'warn'); rerender(); }); return; }
   if (t.dataset.impk !== undefined) { const I = impState(); I.files[+t.dataset.impk].kyoten = t.value; I.v++; rerender(); return; }
@@ -286,6 +288,8 @@ const ACT = {
   itsavebook: () => intakeSaveBook(),
   itdlmiss: () => intakeDownloadMissing(),
   itdlnosheet: (b) => intakeDownloadNoSheet(b.dataset.ky || ""),
+  aldl: () => aliasDownload(),
+  alsave: () => aliasSavePaste(),
   itsavepaste: () => intakeSavePaste(),
   ited: (b) => intakeEditOpen(b.dataset.id),
   itedsave: () => intakeEditSave(),

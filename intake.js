@@ -351,6 +351,100 @@ function nsBase(s) {
 /* 社名が残らず、記号と数字だけのもの。たどりようがないので印をつける */
 const nsNoName = s => !nsWord(String(s).toUpperCase());
 
+/* ===== コードと社名の対応表 =====
+   茨城の広告は「🌸617」のような社内コードで出ていて、そのままでは社名が分からない。
+   コードと社名の対応を1件のドキュメントに持ち、集計のときに社名へ置き換える */
+const aliasDoc = () => S.adalias.main || { id: 'main', map: {} };
+const aliasMap = () => aliasDoc().map || {};
+/* 呼び名をコードとみなして引く。無ければそのまま返す */
+function aliasApply(name) {
+  const m = aliasMap();
+  const hit = m[nsNorm(name)];
+  return hit ? hit : name;
+}
+
+async function aliasSaveRows(list) {
+  if (needMe()) return 0;
+  const map = { ...aliasMap() };
+  let n = 0;
+  list.forEach(({ code, name }) => {
+    const k = nsNorm(code);
+    if (!k || !name) return;
+    if (map[k] !== name) n++;
+    map[k] = name;
+  });
+  if (!n) { toast('新しく増えるものがありません', 'warn'); return 0; }
+  await Store.put('adalias', 'main', { id: 'main', map, updatedAt: nowISO(), updatedBy: S.me || '' });
+  return n;
+}
+
+/* 表から「コード」と「社名」の列を見つけて取り出す。
+   書き出したCSVをそのまま埋めて返してもらう形を想定している */
+function aliasPickRows(rows) {
+  if (!rows || !rows.length) return [];
+  const cell = (r, i) => String((r || [])[i] == null ? '' : r[i]).trim();
+  let ci = 0, ni = 1, start = 0;
+  const h = rows[0] || [];
+  const fc = h.findIndex(x => /コード|CODE/i.test(String(x)));
+  const fn = h.findIndex(x => /社名|会社|企業/.test(String(x)));
+  if (fc >= 0 && fn >= 0) { ci = fc; ni = fn; start = 1; }
+  const out = [];
+  rows.slice(start).forEach(r => {
+    const code = cell(r, ci), name = cell(r, ni);
+    /* 見出し行と、書き直されていない行は飛ばす */
+    if (!code || !name || code === name) return;
+    if (/^(コード|社名|会社名|企業名)$/.test(code)) return;
+    out.push({ code, name });
+  });
+  return out;
+}
+
+/* まだ社名の分からないコード。費用の多い順 */
+function aliasUnknown() {
+  const L = noSheetList();
+  return L.miss.filter(r => nsNoName(r.name)).sort((a, b) => b.cost - a.cost || b.imp - a.imp);
+}
+
+function aliasDownload() {
+  const list = aliasUnknown();
+  if (!list.length) { toast('社名の分からないコードはありません'); return; }
+  const rows = [['コード', '社名（ここに書いてください）', '拠点', '表示', '費用(円)', '掲載本数']];
+  list.forEach(r => rows.push([r.name, '', r.ky || '', r.imp, r.cost, r.n]));
+  const q = v => (/[",\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+  saveFile('広告コードと社名.csv',
+    '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
+  toast(`${list.length}件のコードを書き出しました`);
+}
+
+async function aliasLoadFile(file) {
+  try {
+    const text = ifDecode(await file.arrayBuffer());
+    const rows = /\.csv$/i.test(file.name) || /^[^\n]*,/.test(text)
+      ? parseCSV(text)
+      : text.split(/\r?\n/).map(l => l.split('\t'));
+    const list = aliasPickRows(rows);
+    if (!list.length) throw new Error('コードと社名の組が見つかりません');
+    const n = await aliasSaveRows(list);
+    if (n) { rerender(); toast(`${n}件の社名を取り込みました`); }
+  } catch (e) {
+    console.error(e);
+    toast('読み込めませんでした：' + (e.message || e), 'warn');
+  }
+}
+
+async function aliasSavePaste() {
+  const I = intakeState();
+  const text = String(I.alias || '').trim();
+  if (!text) { toast('貼り付けてください', 'warn'); return; }
+  const rows = /,/.test(text) && !/\t/.test(text)
+    ? parseCSV(text)
+    : text.split(/\r?\n/).map(l => l.split(/\t|,/));
+  const list = aliasPickRows(rows);
+  if (!list.length) { toast('コードと社名の組が見つかりません', 'warn'); return; }
+  const n = await aliasSaveRows(list);
+  if (n) { I.alias = ''; rerender(); toast(`${n}件の社名を取り込みました`); }
+}
+
 /* Indeedの掲載実績と、保存済みシートの突き合わせ。
    シートは現場ごと（「日立建機龍ヶ崎組立」）、広告は会社ごとなので、
    どちらも末尾を落とした社名で照らす */
@@ -361,7 +455,9 @@ function noSheetList() {
   Object.values(S.ads || {}).filter(a => a && a.media === 'Indeed').forEach(a => {
     period = a.period || period;
     (a.groups || []).forEach(g => {
-      const nm = nsClean(g.name);
+      /* コードで出ている広告は、対応表があれば社名に置き換えてから数える。
+         同じ会社の別コードどうしも、これで1社にまとまる */
+      const nm = aliasApply(nsClean(g.name));
       if (nsNorm(nm).length < 2) return;
       const k = nsBase(nm) + '|' + (g.kyoten || a.kyoten || '');
       const o = agg.get(k) ||
@@ -549,6 +645,31 @@ function viewIntake() {
   </div>`;
 }
 
+/* 社名の分からないコードを減らすための一画。
+   書き出す → 社名を書いてもらう → 読み込む、の3手で済むようにする */
+function aliasBlock(L) {
+  const I = intakeState();
+  const known = Object.keys(aliasMap()).length;
+  if (!L.noName && !known) return '';
+  const yen = n => Number(n || 0).toLocaleString('ja-JP');
+  const cost = aliasUnknown().reduce((s, r) => s + r.cost, 0);
+  return `<div class="iadd" style="margin-top:12px">
+    <div class="row"><b class="small">広告コードと社名の対応表</b><span class="spacer"></span>
+      ${L.noName ? '<button class="btn sm" data-act="aldl">コード一覧を書き出す</button>' : ''}
+      <label class="btn sm primary" for="al-file" tabindex="0">社名を書いたファイルを選ぶ</label>
+      <input type="file" id="al-file" accept=".csv,.txt,text/csv,text/plain" hidden></div>
+    ${L.noName
+      ? `<p class="small muted">まだ${L.noName}件、広告の呼び名が社内コードだけで社名が分かりません
+        （費用${yen(cost)}円ぶん）。書き出したCSVの「社名」の列を埋めて読み込ませると、
+        この一覧に社名で並ぶようになります。</p>`
+      : '<p class="small muted">社名の分からないコードはありません。</p>'}
+    ${known ? `<p class="small muted">いま${known}件のコードを覚えています。同じコードを読み込むと上書きします。</p>` : ''}
+    <textarea id="al-text" rows="3"
+      placeholder="貼り付けでも取り込めます。1行に「コード（タブかカンマ）社名」">${esc(I.alias || '')}</textarea>
+    <div class="row"><button class="btn sm" data-act="alsave">貼り付けたぶんを取り込む</button></div>
+  </div>`;
+}
+
 /* そもそもシートが無い企業。「どこから書いてもらうか」を決めるための画面。
    Indeedの掲載実績がまだ無いときは、出しても意味がないので丸ごと隠す */
 function noSheetPanel() {
@@ -573,8 +694,7 @@ function noSheetPanel() {
         <td><b>${yen(L.impMiss)}</b></td><td><b>${yen(L.costMiss)}円</b></td><td><b>${L.applyMiss}</b></td></tr>
     </tbody></table>
     <p class="small" style="color:var(--warn)">費用の${pct(L.costMiss, L.costHave)}%が、シートの無い現場に出ています。</p>
-    ${L.noName ? `<p class="small muted">うち${L.noName}社は、広告の呼び名が社内コードだけで社名が分かりません。
-      書き出したCSVの備考欄に印をつけてあります。</p>` : ''}
+    ${aliasBlock(L)}
     ${top.length ? `<p class="small muted">表示の多い順に10社（社名の分かるものだけ）：</p>
     <table class="list"><thead><tr><th>拠点</th><th>企業</th><th>表示</th><th>クリック</th><th>CTR</th><th>費用</th><th>応募</th><th>本数</th></tr></thead><tbody>
       ${top.map(r => `<tr>
