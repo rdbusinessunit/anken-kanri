@@ -224,68 +224,66 @@ function intakePlan(c, parsed, pi, overwrite) {
 }
 
 const intakeState = () => (S.intake = S.intake || {
-  kyoten: '', caseId: '', text: '', pi: 0, overwrite: false,
-  /* 派遣先ごとにシートが分かれたブックを読んだときだけ使う */
-  book: null, bookAt: 0, bookDone: {},
+  /* 貼り付けの下書きと、その現場の名前 */
+  text: '', name: '',
+  /* 派遣先ごとにシートが分かれたブックを読んだとき */
+  book: null,
+  /* 一覧の絞り込みと、1件を直しているときの中身 */
+  q: '', editId: '', edit: null,
 });
 
-/* シート名から案件を推す。迷いが出ないよう、ぴったり1件のときだけ推す。
-   同じ名前の案件が拠点違いで複数あることがあるので、そのときは人に選んでもらう */
-const ixNorm = s => String(s || '').replace(/[株式会社（）()\s　・㈱]/g, '').toLowerCase();
-function intakeGuessCase(sheetName) {
-  const q = ixNorm(sheetName);
-  const hit = Object.values(S.cases).map(normalizeCase).filter(c => ixNorm(caseName(c)) === q);
-  return hit.length === 1 ? hit[0] : null;
-}
+/* ===== 現場情報の保存先 =====
+   案件レコードには書き込まない。求人を作るための材料として、別に持つ。
+   案件（562件）の多くは広告の取込でできたもので、名前の重複や断片も多い。
+   シートを案件に結びつけようとすると取り違えるので、現場の一覧として独立させている。 */
 
-/* 読み込んだブックの中の1枚を、取り込む対象にする */
-function intakePickSheet(i) {
-  const I = intakeState();
-  if (!I.book || !I.book[i]) return;
-  I.bookAt = i;
-  I.text = I.book[i].text;
-  I.pi = 0;
-  const c = intakeGuessCase(I.book[i].name);
-  I.caseId = c ? c.id : '';
-  I.kyoten = c ? (c.kyoten || '拠点未設定') : '';
+const siteList = () => Object.values(S.sites || {})
+  .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja'));
+
+/* 書かれている項目だけを順番どおりに取り出す */
+const siteFilled = s => INTAKE_FIELDS
+  .map(f => [f.label, String(((s || {}).fields || {})[f.label] || '').trim()])
+  .filter(([, v]) => v);
+
+const siteReqMissing = s => intakeReq()
+  .filter(f => !String(((s || {}).fields || {})[f.label] || '').trim()).map(f => f.label);
+
+/* 名前をそのままIDにする。同じシートを読み直したら上書きされてほしいため */
+const siteId = name => String(name || '').trim();
+
+async function siteSave(name, fields, quiet) {
+  const id = siteId(name);
+  if (!id) { toast('名前がありません', 'warn'); return false; }
+  const clean = {};
+  INTAKE_FIELDS.forEach(f => { const v = String(fields[f.label] || '').trim(); if (v) clean[f.label] = v; });
+  await Store.put('sites', id, { id, name: id, fields: clean, updatedAt: nowISO(), updatedBy: S.me || '' });
+  if (!quiet) toast(`「${id}」を保存しました`);
+  return true;
 }
 
 /* ===== 画面 ===== */
 
-const CASE_SUBNAV = [['cases', '#/cases', '案件一覧'], ['intake', '#/intake', '企業情報の取込']];
+const CASE_SUBNAV = [['cases', '#/cases', '案件一覧'], ['intake', '#/intake', '現場情報']];
 const caseSubnav = cur => `<nav class="subnav">${CASE_SUBNAV.map(([k, h, l]) =>
   `<a href="${h}"${k === cur ? ' aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>`;
 
 function viewIntake() {
   const I = intakeState();
-  const all = Object.values(S.cases).map(normalizeCase);
-  const kyoN = id => all.filter(x => (x.kyoten || '') === id).length;
-  const kyoOpts = cfg().kyotens.map(k => k.id).filter(k => kyoN(k)).map(k => `${k}（${kyoN(k)}件）`);
-  if (kyoN('')) kyoOpts.push(`拠点未設定（${kyoN('')}件）`);
-  const kyoVal = I.kyoten ? kyoOpts.find(o => o.startsWith(I.kyoten + '（')) || '' : '';
-  const list = I.kyoten ? awCaseList(I.kyoten === '拠点未設定' ? '' : I.kyoten) : [];
-  const c = I.caseId && S.cases[I.caseId] ? normalizeCase(S.cases[I.caseId]) : null;
-  const pi = Math.min(I.pi || 0, c ? Math.max(0, c.positions.length - 1) : 0);
+  const sites = siteList();
+  const book = I.book;
+  const q = String(I.q || '').trim();
+  const shown = q ? sites.filter(s => String(s.name).includes(q)) : sites;
 
-  const sel = (id, opts, cur, blank) => `<select class="inp" id="${id}">${blank ? `<option value="">${blank}</option>` : ''}${
-    opts.map(o => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  /* 読み込んだ内容の下書き。保存するまではこの中だけにある */
+  const pasted = !book && I.text.trim() ? intakeParse(I.text) : null;
 
-  const parsed = c && I.text.trim() ? intakeParse(I.text) : null;
-  const plan = parsed ? intakePlan(c, parsed, pi, I.overwrite) : null;
-  const willWrite = plan ? plan.filter(x => x.write) : [];
-  const skipped = plan ? plan.filter(x => !x.write) : [];
-  const gotNone = parsed && !Object.keys(parsed).length;
+  const fieldRow = (label, v) => `<tr><td style="white-space:nowrap">${esc(label)}</td>
+    <td class="small">${esc(String(v).slice(0, 80))}</td></tr>`;
 
-  const row = x => `<tr${x.write ? '' : ' class="muted"'}>
-    <td>${esc(x.label || x.f.label)}${x.f.req ? ' <span class="chip warn plain">最低限</span>' : ''}</td>
-    <td class="small">${x.cur ? esc(String(x.cur).slice(0, 40)) : '<span class="muted">（空）</span>'}</td>
-    <td class="small">${x.write ? `<b>${esc(String(x.next).slice(0, 60))}</b>` : '<span class="muted">—</span>'}</td>
-    <td class="small muted">${esc(x.skip || x.note || (x.cur ? '上書き' : '新しく入れる'))}</td></tr>`;
-
-  /* 見た目は求人作成の画面とそろえる（.awpage の余白とテキスト欄の体裁を借りる） */
   return `<div class="awpage">
-  <div class="pagehead"><div><div class="eyebrow">INTAKE</div><h1>企業情報の取込</h1></div>
-    <span class="sub">記入してもらった企業情報を、案件に流し込みます</span></div>
+  <div class="pagehead"><div><div class="eyebrow">SITES</div><h1>現場情報</h1></div>
+    <span class="sub">求人を作るための材料です。案件データは書き換えません</span>
+    <span class="spacer"></span><span class="sub">${sites.length}件</span></div>
   ${caseSubnav('intake')}
 
   <div class="panel">
@@ -293,119 +291,144 @@ function viewIntake() {
       <button class="btn primary" data-act="itdlcsv">CSVをダウンロード</button>
       <button class="btn" data-act="itdlfmt">テキストをダウンロード</button>
       <button class="btn ghost" data-act="itcopyfmt">コピー</button></div>
-    <p>このフォーマットを、現場を見た人に渡して埋めてもらってください。
-      CSVはExcelで開けます。<b>B列に書いてもらうだけ</b>です。記入後のファイルは、下の3でそのまま読み込めます。
-      最低限の${intakeReq().length}項目だけでも、原稿の中身がはっきり変わります。</p>
+    <p>現場を見た人に渡して埋めてもらってください。CSVはExcelで開けます。<b>B列に書くだけ</b>です。
+      派遣先ごとにシートを分けた1つのExcelでもかまいません。最低限の${intakeReq().length}項目だけでも、原稿の中身が変わります。</p>
     <details><summary class="small muted">フォーマットの中身を見る（テキスト版）</summary>
       <pre class="prompt" id="it-fmt" style="margin-top:10px">${esc(intakeTemplate())}</pre></details>
   </div>
 
-  ${!I.book ? '' : `<div class="panel">
-    <div class="row"><h3 style="margin:0">読み込んだシート（${I.book.length}枚）</h3><span class="spacer"></span>
-      <span class="small muted">取込済 ${Object.keys(I.bookDone).length} / ${I.book.length}</span>
-      <button class="btn sm ghost" data-act="itbookclear">やめる</button></div>
-    <p>派遣先ごとにシートが分かれています。1枚ずつ、入れる案件を確かめてから取り込んでください。
-      案件名がぴったり一致したシートだけ、案件を先に選んであります。</p>
-    <table class="list"><thead><tr><th>シート</th><th>記入</th><th>入れる案件</th><th></th></tr></thead><tbody>
-      ${I.book.map((b, i) => {
-        const g = intakeGuessCase(b.name);
-        const done = I.bookDone[b.name];
-        return `<tr${i === I.bookAt ? ' style="background:var(--accent-soft)"' : ''}>
-          <td>${esc(b.name.trim())}${b.n < 3 ? ' <span class="chip warn plain">ひな形かも</span>' : ''}</td>
+  <div class="panel">
+    <h3>2. 記入された内容を読み込む</h3>
+    <div class="row" style="margin-bottom:10px">
+      <label class="btn primary" for="it-file" tabindex="0">記入済みファイルを選ぶ</label>
+      <input type="file" id="it-file" accept=".csv,.xlsx,.xls,.txt,text/csv,text/plain" hidden>
+      <span class="small muted">CSV・Excel（.xlsx）どちらでも。シートが分かれていれば、まとめて読みます</span></div>
+    <p>ファイルがないときは、返ってきた文章をそのまま下に貼ってください。
+      「項目名：値」の行を拾います。Excelから2列ぶんコピーして貼っても読めます。</p>
+    <textarea id="it-text" rows="6" placeholder="企業の説明：床材・壁紙など内装材のメーカー&#10;完成品・用途：…">${esc(I.text)}</textarea>
+    ${pasted && Object.keys(pasted).length ? `
+      <div class="fg" style="margin-top:12px"><div class="f w2"><label for="it-name">この現場の名前</label>
+        <input class="inp" id="it-name" value="${esc(I.name || '')}" placeholder="例：LIXIL土浦　／　東日京三電線 日勤フォークリフト">
+        <small>同じ名前で保存すると上書きされます</small></div></div>
+      <div class="row" style="margin-top:8px"><span class="small muted">読み取れた ${Object.keys(pasted).length}項目</span>
+        <span class="spacer"></span><button class="btn primary" data-act="itsavepaste">この内容で保存する</button></div>
+      <table class="list" style="margin-top:8px"><tbody>${Object.entries(pasted).map(([k, v]) => fieldRow(k, v)).join('')}</tbody></table>
+      ${pasted.__unknown && pasted.__unknown.length ? `<div class="banner warn" style="margin-top:10px">
+        知らない項目名がありました：<b>${pasted.__unknown.map(esc).join('・')}</b>。この行は取り込みません。</div>` : ''}` : ''}
+  </div>
+
+  ${!book ? '' : `<div class="panel">
+    <div class="row"><h3 style="margin:0">読み込んだシート（${book.length}枚）</h3><span class="spacer"></span>
+      <button class="btn primary" data-act="itsavebook">${book.filter(b => b.n >= 3).length}枚をまとめて保存</button>
+      <button class="btn ghost" data-act="itbookclear">やめる</button></div>
+    <p>シート名がそのまま現場の名前になります。すでに同じ名前があれば上書きします。
+      記入が1〜2項目のシートは、ひな形とみて保存しません。</p>
+    <table class="list"><thead><tr><th>シート（＝現場の名前）</th><th>記入</th><th>いまの状態</th></tr></thead><tbody>
+      ${book.map(b => {
+        const name = b.name.trim();
+        const cur = S.sites[siteId(name)];
+        return `<tr${b.n < 3 ? ' class="muted"' : ''}>
+          <td>${esc(name)}${b.n < 3 ? ' <span class="chip warn plain">ひな形とみて保存しません</span>' : ''}</td>
           <td class="small muted">${b.n}項目</td>
-          <td class="small">${done ? esc(done) : g ? esc(caseName(g)) : '<span class="muted">選んでください</span>'}</td>
-          <td>${done ? '<span class="chip ok plain">取込済</span>'
-            : `<button class="btn sm${i === I.bookAt ? ' primary' : ''}" data-act="itpick" data-i="${i}">${i === I.bookAt ? '選択中' : '開く'}</button>`}</td></tr>`;
+          <td class="small">${b.n < 3 ? '—' : cur ? '<span class="chip warn plain">上書きします</span>' : '<span class="chip ok plain">新しく保存</span>'}</td></tr>`;
       }).join('')}
     </tbody></table>
   </div>`}
 
-  <div class="panel">
-    <h3>2. どの案件に入れますか</h3>
-    <div class="fg">
-      <div class="f"><label for="it-kyoten">拠点</label>${sel('it-kyoten', kyoOpts, kyoVal, '選んでください')}</div>
-      <div class="f w2"><label for="it-case">案件</label>${
-        I.kyoten ? sel('it-case', list.map(awLabel), c ? awLabel(c) : '', '選んでください')
-          : '<select class="inp" disabled><option>先に拠点を選んでください</option></select>'}</div>
-      ${c && c.positions.length > 1 ? `<div class="f"><label for="it-pi">どの職種に入れるか</label>
-        ${sel('it-pi', c.positions.map((p, i) => `${i + 1}. ${p.name || '職種' + (i + 1)}`), `${pi + 1}. ${c.positions[pi].name || '職種' + (pi + 1)}`)}</div>` : ''}
-    </div>
-    ${c && /^ad-/.test(c.id) ? `<div class="banner info" style="margin-top:10px">この案件は広告の取込から自動でできたものです。
-      企業情報はまだ入っていないので、ここで入れた内容がそのまま原稿の材料になります。</div>` : ''}
-  </div>
+  ${I.editId ? (() => {
+    const s = S.sites[I.editId]; if (!s) return '';
+    return `<div class="panel">
+      <div class="row"><h3 style="margin:0">「${esc(s.name)}」を直す</h3><span class="spacer"></span>
+        <button class="btn primary" data-act="itedsave">保存する</button>
+        <button class="btn ghost" data-act="itedclose">閉じる</button></div>
+      <p class="small muted">最後の更新：${fmtDT(s.updatedAt)} ${esc(s.updatedBy || '')}</p>
+      <div class="fg">${INTAKE_FIELDS.map(f => `<div class="f wf">
+        <label for="ited-${esc(f.label)}">${esc(f.label)}${f.req ? ' <span class="chip warn plain">最低限</span>' : ''}</label>
+        <input class="inp" id="ited-${esc(f.label)}" data-ited="${esc(f.label)}"
+          value="${esc((I.edit || {})[f.label] || '')}" placeholder="${esc(f.ex)}">
+        <small>${esc(f.hint || '')}</small></div>`).join('')}</div>
+    </div>`;
+  })() : ''}
 
   <div class="panel">
-    <h3>3. 記入された内容を読み込む</h3>
-    <div class="row" style="margin-bottom:10px">
-      <label class="btn primary" for="it-file" tabindex="0">記入済みファイルを選ぶ</label>
-      <input type="file" id="it-file" accept=".csv,.xlsx,.xls,.txt,text/csv,text/plain" hidden>
-      <span class="small muted">CSVでも、Excelで保存し直した .xlsx でも読めます</span></div>
-    <p>ファイルがないときは、返ってきた文章をそのまま下に貼ってください。
-      フォーマットどおりでなくても、「項目名：値」の行は拾います。Excelから2列ぶんコピーして貼っても読めます。</p>
-    <textarea id="it-text" rows="10" placeholder="企業の説明：床材・壁紙など内装材のメーカー&#10;完成品・用途：…">${esc(I.text)}</textarea>
-    <label class="awopt" style="margin-top:10px"><input type="checkbox" id="it-overwrite"${I.overwrite ? ' checked' : ''}>
-      <span><b>すでに入っている値も上書きする</b>ふだんは空いている欄だけ埋めます</span></label>
+    <div class="row"><h3 style="margin:0">保存されている現場情報</h3><span class="spacer"></span>
+      <input class="inp" id="it-q" data-itq value="${esc(I.q || '')}" placeholder="名前で探す" style="max-width:220px"></div>
+    ${!sites.length ? '<p class="small muted">まだありません。上の2で読み込んでください。</p>' : `
+    <table class="list"><thead><tr><th>現場</th><th>記入</th><th>足りない最低限</th><th>更新</th><th></th></tr></thead><tbody>
+      ${shown.map(s => {
+        const miss = siteReqMissing(s);
+        return `<tr>
+          <td>${esc(s.name)}</td>
+          <td class="small muted">${siteFilled(s).length}項目</td>
+          <td class="small">${miss.length ? `<span style="color:var(--warn)">${miss.map(esc).join('・')}</span>` : '<span class="muted">なし</span>'}</td>
+          <td class="small muted">${fmtMD(s.updatedAt)} ${esc(s.updatedBy || '')}</td>
+          <td><button class="btn sm" data-act="ited" data-id="${esc(s.id)}">直す</button>
+            <button class="btn sm ghost" data-act="itdel" data-id="${esc(s.id)}">削除</button></td></tr>`;
+      }).join('')}
+    </tbody></table>
+    ${q && !shown.length ? '<p class="small muted">見つかりません。</p>' : ''}`}
   </div>
-
-  ${!c || !plan ? '' : `<div class="panel">
-    <div class="row"><h3 style="margin:0">4. 入る内容を確かめる</h3><span class="spacer"></span>
-      <button class="btn primary" data-act="itsave"${willWrite.length ? '' : ' disabled'}>${willWrite.length}項目を保存する</button></div>
-    ${gotNone ? '<div class="banner warn">「項目名：値」の行が見つかりませんでした。フォーマットの項目名と合っているか確かめてください。</div>' : ''}
-    ${parsed.__unknown && parsed.__unknown.length ? `<div class="banner warn">
-      知らない項目名がありました：<b>${parsed.__unknown.map(esc).join('・')}</b>。
-      この行は取り込みません。フォーマットの項目名に合わせるか、「その他」にまとめてください。</div>` : ''}
-    ${willWrite.length ? `<table class="list"><thead><tr><th>項目</th><th>いまの値</th><th>入る値</th><th>扱い</th></tr></thead>
-      <tbody>${willWrite.map(row).join('')}</tbody></table>` : ''}
-    ${skipped.length ? `<details style="margin-top:12px"><summary class="small muted">取り込まないもの ${skipped.length}件</summary>
-      <table class="list" style="margin-top:8px"><thead><tr><th>項目</th><th>いまの値</th><th>入る値</th><th>理由</th></tr></thead>
-      <tbody>${skipped.map(row).join('')}</tbody></table></details>` : ''}
-    ${(() => {
-      const still = intakeReq().filter(f => {
-        if (willWrite.some(x => x.f.label === f.label)) return false;
-        /* 複数の欄に分かれるものは、それぞれの欄を見て判断する */
-        return f.done ? !f.done(c, pi) : !filled(get(c, intakePath(f, pi)));
-      }).map(f => f.label);
-      return still.length ? `<div class="banner warn" style="margin-top:12px">保存しても、最低限の
-        <b>${still.map(esc).join('・')}</b> がまだ空のままです。</div>` : '';
-    })()}
-  </div>`}
   </div>`;
 }
 
 function intakeChange(el) {
   const I = intakeState();
-  if (el.id === 'it-kyoten') { I.kyoten = el.value.replace(/（\d+件）$/, ''); I.caseId = ''; I.pi = 0; }
-  else if (el.id === 'it-case') {
-    const hit = awCaseList(I.kyoten === '拠点未設定' ? '' : I.kyoten).find(x => awLabel(x) === el.value);
-    I.caseId = hit ? hit.id : ''; I.pi = 0;
-  } else if (el.id === 'it-pi') { I.pi = Math.max(0, (parseInt(el.value, 10) || 1) - 1); }
-  else if (el.id === 'it-text') { I.text = el.value; }
-  else if (el.id === 'it-overwrite') { I.overwrite = el.checked; }
+  if (el.id === 'it-text') { I.text = el.value; }
+  else if (el.id === 'it-name') { I.name = el.value; return; }
+  else if (el.dataset.ited !== undefined) { (I.edit = I.edit || {})[el.dataset.ited] = el.value; return; }
+  else return;
   rerender();
 }
 
-async function intakeSave() {
+/* 貼り付けた1件を保存する */
+async function intakeSavePaste() {
   const I = intakeState();
-  const c = I.caseId && S.cases[I.caseId] ? normalizeCase(S.cases[I.caseId]) : null;
-  if (!c) { toast('先に案件を選んでください', 'warn'); return; }
-  const pi = Math.min(I.pi || 0, Math.max(0, c.positions.length - 1));
-  const plan = intakePlan(c, intakeParse(I.text), pi, I.overwrite).filter(x => x.write);
-  if (!plan.length) { toast('取り込む内容がありません', 'warn'); return; }
-  await mutate(c.id, x => { plan.forEach(p => setp(x, p.path, p.next)); },
-    `企業情報を取り込み（${plan.map(p => p.f.label).join('・')}）`);
-  if (I.book && I.book[I.bookAt]) {
-    /* ブックから読んでいるときは、済みの印を付けて次の未処理シートへ進む */
-    I.bookDone[I.book[I.bookAt].name] = caseName(c);
-    const next = I.book.findIndex(b => !I.bookDone[b.name]);
-    if (next >= 0) intakePickSheet(next); else { I.text = ''; I.caseId = ''; }
-  } else {
-    I.text = '';
-  }
-  rerender();
-  toast(`${plan.length}項目を取り込みました`
-    + (I.book ? `（${Object.keys(I.bookDone).length}/${I.book.length}枚）` : ''));
+  if (needMe()) return;
+  const name = String(I.name || '').trim();
+  if (!name) { toast('この現場の名前を入れてください', 'warn'); const el = $('#it-name'); if (el) el.focus(); return; }
+  const fields = intakeParse(I.text);
+  if (!Object.keys(fields).length) { toast('読み取れる項目がありません', 'warn'); return; }
+  if (await siteSave(name, fields)) { I.text = ''; I.name = ''; rerender(); }
 }
 
+/* 読み込んだブックを、シートごとに保存する */
+async function intakeSaveBook() {
+  const I = intakeState();
+  if (needMe()) return;
+  const targets = (I.book || []).filter(b => b.n >= 3);
+  if (!targets.length) { toast('保存できるシートがありません', 'warn'); return; }
+  let ok = 0;
+  for (const b of targets) {
+    try { if (await siteSave(b.name.trim(), intakeParse(b.text), true)) ok++; }
+    catch (e) { console.error(e); toast(`「${b.name.trim()}」を保存できませんでした`, 'warn'); break; }
+  }
+  I.book = null; I.text = '';
+  rerender();
+  toast(`${ok}件の現場情報を保存しました`);
+}
+
+function intakeEditOpen(id) {
+  const I = intakeState();
+  const s = S.sites[id]; if (!s) return;
+  I.editId = id; I.edit = { ...(s.fields || {}) };
+  rerender();
+}
+
+async function intakeEditSave() {
+  const I = intakeState();
+  if (needMe()) return;
+  const s = S.sites[I.editId]; if (!s) return;
+  if (await siteSave(s.name, I.edit || {})) { I.editId = ''; I.edit = null; rerender(); }
+}
+
+async function intakeDelete(id) {
+  const s = S.sites[id]; if (!s) return;
+  if (!confirm(`「${s.name}」の現場情報を削除します。よろしいですか。`)) return;
+  await Store.del('sites', id);
+  const I = intakeState(); if (I.editId === id) { I.editId = ''; I.edit = null; }
+  rerender();
+  toast('削除しました');
+}
 async function intakeCopyFormat() {
   try {
     await navigator.clipboard.writeText(intakeTemplate());

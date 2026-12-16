@@ -174,13 +174,10 @@ async function intakeLoadFile(file) {
     if (/\.xlsx?$/i.test(file.name)) {
       const book = await intakeReadBook(file);
       if (!book.length) throw new Error('記入された項目が見つかりません');
-      I.book = book; I.bookDone = {};
+      I.book = book;
       if (book.length > 1) {
-        /* 派遣先ごとにシートが分かれている。1枚ずつ案件を選んで取り込んでもらう。
-           記入が1〜2項目しかないシートはひな形のことが多いので、そこからは始めない
-           （一覧には出す。勝手に捨てると、書いたのに入らない事故になる） */
-        const first = book.findIndex(b => b.n >= 3);
-        intakePickSheet(first < 0 ? 0 : first);
+        /* 派遣先ごとにシートが分かれている。シート名がそのまま現場の名前になる */
+        I.text = '';
         rerender();
         toast(`${book.length}枚のシートを読み込みました。1枚ずつ案件を選んでください`);
         return;

@@ -121,6 +121,7 @@ document.addEventListener('input', e => {
   if (t.dataset.adf === 'q') { S.adf.q = t.value; clearTimeout(S._aq); S._aq = setTimeout(() => { rerender(); const q = $('[data-adf="q"]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   if (t.dataset.filter === 'q') { S.filters.q = t.value; clearTimeout(S._qt); S._qt = setTimeout(() => { rerender(); const q = $('[data-filter="q"]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   /* ペルソナを言葉で探す欄。打つたびに作り直すと重いので、少し待ってから */
+  if (t.dataset.itq !== undefined) { const I = intakeState(); I.q = t.value; clearTimeout(S._itq); S._itq = setTimeout(() => { rerender(); const e = $('[data-itq]'); if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); } }, 250); return; }
   if (t.dataset.pq !== undefined) { const A = awState(); A.pf.q = t.value; A.pshow = 12; clearTimeout(S._pq); S._pq = setTimeout(() => { rerender(); const q = $('[data-pq]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   if (t.dataset.p !== undefined && S.draft && t.type !== 'checkbox' && t.type !== 'radio' && t.tagName !== 'SELECT') applyInput(t);
 });
@@ -137,6 +138,7 @@ document.addEventListener('change', e => {
   if (t.dataset.awf) { const A = awState(); (A.fields = A.fields || {})[t.dataset.awf] = t.value; rerender(); return; }
   if (t.id && t.id.startsWith('aw-')) { awChange(t); return; }
   if (t.id === 'it-file' && t.files[0]) { intakeLoadFile(t.files[0]); t.value = ''; return; }
+  if (t.dataset.ited !== undefined) { intakeChange(t); return; }
   if (t.id && t.id.startsWith('it-')) { intakeChange(t); return; }
   if (t.dataset.lf) { saveLineFriend(t.dataset.lf).catch(e => { console.error(e); toast('保存できませんでした', 'warn'); }); return; }
   if (t.id === 'adsin' && t.files.length) { loadAdFiles([...t.files]).catch(e => { console.error(e); impState().busy = ''; toast('読み込めませんでした', 'warn'); rerender(); }); return; }
@@ -277,12 +279,16 @@ const ACT = {
   awpmore: () => { const A = awState(); A.pshow = (A.pshow || 12) + 24; rerender(); },
   awpretry: () => { loadPersonas(true); rerender(); },
   /* 企業情報の取込 */
-  itsave: () => intakeSave(),
   itcopyfmt: () => intakeCopyFormat(),
   itdlfmt: () => intakeDownloadFormat(),
   itdlcsv: () => intakeDownloadCsv(),
-  itpick: (b) => { intakePickSheet(+b.dataset.i); rerender(); },
-  itbookclear: () => { const I = intakeState(); I.book = null; I.text = ''; rerender(); },
+  itbookclear: () => { const I = intakeState(); I.book = null; rerender(); },
+  itsavebook: () => intakeSaveBook(),
+  itsavepaste: () => intakeSavePaste(),
+  ited: (b) => intakeEditOpen(b.dataset.id),
+  itedsave: () => intakeEditSave(),
+  itedclose: () => { const I = intakeState(); I.editId = ''; I.edit = null; rerender(); },
+  itdel: (b) => intakeDelete(b.dataset.id),
   kbnamesave: () => kbNameSave(),
   adsort(b) { S.adf.sort = b.dataset.v; rerender(); },
   adst(b) { S.adf.st = b.dataset.v; rerender(); },

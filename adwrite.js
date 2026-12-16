@@ -197,6 +197,8 @@ const awState = () => (S.aw = S.aw || {
   kyoten: '', caseId: '', note: '', aim: 'ctr', angle: 'none',
   /* ペルソナ。pid が選んだ1人、pf が絞り込み、psort が並び順、pshow が出している人数 */
   pid: '', pf: { type: '', gen: '', fam: '', work: '', q: '' }, psort: 'fit', pshow: 12,
+  /* 現場情報シート。案件とは別に選ぶ。選ぶと、その値を案件データに重ねて使う */
+  siteId: '',
   media: 'Airワーク', draft: '',
   exProduct: false, exProcess: false,
   mode: 'full', lenOn: false, lenBody: 700, lenWant: 300,
@@ -330,6 +332,19 @@ ${kataBlock()}
    そのあと案件データを渡すので、そこからはこの型で原稿を書いてください`;
 }
 
+/* 現場情報シートの中身を、案件データに重ねた「見かけ」を作る。
+   保存はしない。求人を作るときだけ、この重ねた形を使う。
+   重ねることで、案件データ・ペルソナ照合・年齢の除外が、そのまま現場の値で動く。
+   シートのほうが新しく、現場を見た人が書いたものなので、食い違うときはシートを優先する */
+function siteOverlay(c, site) {
+  if (!site || !site.fields) return c;
+  const base = c ? normalizeCase(clone(c)) : normalizeCase({});
+  if (!c) base.company.name = site.name;
+  intakePlan(base, site.fields, 0, true).filter(x => x.write)
+    .forEach(p => setp(base, p.path, p.next));
+  return base;
+}
+
 function buildPrompt(c, o) {
   const aim = AIMS[o.aim] || AIMS.ctr;
   const ang = ANGLES[o.angle] || ANGLES.none;
@@ -421,7 +436,7 @@ ${tops.length ? `
 書き方そのものは、上の型と見本のほうが優先です。
 ${tops.map(x => `・${x.title}（CTR ${pct(x.ctr)}・表示${x.imp.toLocaleString()}）`).join('\n')}
 ` : ''}
-# 案件データ
+# 案件データ${o.siteId ? `（現場情報シート「${o.siteId}」の内容を重ねています。シートに書かれている項目は、そちらが正です）` : ''}
 ${briefText(c)}`;
 }
 /* 案件は数百件あるので、拠点で絞ってから選ぶ。拠点ごとの件数も出す */
@@ -444,7 +459,10 @@ function viewAdWrite() {
   if (kyoN('')) kyoOpts.push(`拠点未設定（${kyoN('')}件）`);
   const kyoVal = A.kyoten ? kyoOpts.find(o => o.startsWith(A.kyoten + '（')) || '' : '';
   const list = A.kyoten ? awCaseList(A.kyoten === '拠点未設定' ? '' : A.kyoten) : [];
-  const c = A.caseId && S.cases[A.caseId] ? normalizeCase(S.cases[A.caseId]) : null;
+  const baseCase = A.caseId && S.cases[A.caseId] ? normalizeCase(S.cases[A.caseId]) : null;
+  const site = A.siteId && S.sites[A.siteId] ? S.sites[A.siteId] : null;
+  /* 現場情報シートを選んでいれば、その値を重ねたものを使う。案件データは書き換えない */
+  const c = site ? siteOverlay(baseCase, site) : baseCase;
 
   const sel = (id, opts, cur, blank) => `<select class="inp" id="${id}">${blank ? `<option value="">${blank}</option>` : ''}${
     opts.map(o => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
@@ -485,11 +503,16 @@ function viewAdWrite() {
         <small>先に拠点を選ぶと、その拠点の案件だけが下に出ます</small></div>
       <div class="f"><label for="aw-case">案件</label>
         ${A.kyoten
-          ? sel('aw-case', list.map(awLabel), c ? awLabel(c) : '', `選んでください（${list.length}件）`)
+          ? sel('aw-case', list.map(awLabel), baseCase ? awLabel(baseCase) : '', `選んでください（${list.length}件）`)
           : '<select class="inp" id="aw-case" disabled><option>先に拠点を選んでください</option></select>'}
         ${A.kyoten ? `<small>${esc(A.kyoten)} の案件 ${list.length}件</small>` : ''}</div>
-      <div class="f"><label for="aw-media">媒体</label>${sel('aw-media', Object.keys(MEDIA), A.media)}</div></div>
-    ${missing.length ? `<div class="banner warn" style="margin-top:10px">この案件は <b>${missing.map(esc).join('・')}</b> が未入力です。その分、原稿が薄くなります。先に入力しておくと精度が上がります。</div>` : ''}
+      <div class="f"><label for="aw-media">媒体</label>${sel('aw-media', Object.keys(MEDIA), A.media)}</div>
+      <div class="f w2"><label for="aw-site">現場情報シート（任意）</label>
+        ${sel('aw-site', siteList().map(s => s.name), A.siteId, `使わない（${siteList().length}件）`)}
+        <small>現場を見た人が書いたものです。選ぶと、その値を案件データに重ねて使います（案件は書き換えません）</small></div></div>
+    ${site ? `<div class="banner info" style="margin-top:10px">現場情報シート <b>${esc(site.name)}</b> の
+      ${siteFilled(site).length}項目を重ねています：${siteFilled(site).map(([k]) => esc(k)).join('・')}</div>` : ''}
+    ${missing.length ? `<div class="banner warn" style="margin-top:10px">この案件は <b>${missing.map(esc).join('・')}</b> が未入力です。その分、原稿が薄くなります。${S.sites && Object.keys(S.sites).length ? '現場情報シートを選ぶと埋まることがあります。' : ''}</div>` : ''}
   </div>
 
   <div class="panel">
@@ -712,7 +735,8 @@ function awChange(el) {
     const hit = awCaseList(A.kyoten === '拠点未設定' ? '' : A.kyoten).find(x => awLabel(x) === el.value);
     A.caseId = hit ? hit.id : '';
     A.draft = ''; A.fields = null;
-  } else if (el.id === 'aw-draft') { A.draft = el.value; return; }
+  } else if (el.id === 'aw-site') { A.siteId = el.value; A.draft = ''; A.fields = null; }
+  else if (el.id === 'aw-draft') { A.draft = el.value; return; }
   else if (el.id.startsWith('aw-pf-')) {
     /* ペルソナの絞り込み。条件を変えたら、出す人数は最初に戻す */
     A.pf[el.id.slice(6)] = el.value;
