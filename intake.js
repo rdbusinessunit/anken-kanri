@@ -312,6 +312,105 @@ function intakeDownloadMissing() {
   toast(`${rows.length - 1}件の空欄を書き出しました`);
 }
 
+/* ===== そもそもシートが無い企業 ===== */
+
+/* 広告の呼び名には、拠点ごとの決まりごとが乗っている。
+   next「【10月更新】社名」／up「N2【3/13作成】社名/作業」
+   ／up相互「【next9月New】社名【40代既婚男性】10/6内藤編集」
+   まず飾りを落として、社名だけにする */
+const nsClean = s => String(s || '')
+  .replace(/【[^】]*】/g, ' ')
+  .replace(/^[\s　]*N\d+/i, ' ')
+  .split('/')[0]
+  .replace(/[-－]\d+$/, '')
+  .trim();
+
+const nsNorm = s => String(s || '')
+  .replace(/株式会社|有限会社|\(株\)|（株）|㈱|\(有\)|（有）/g, '')
+  .replace(/[\s　]/g, '')
+  .replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+  .toUpperCase().trim();
+
+/* 同じ会社が「内外テック」「内外テック仙台」「やくらいフーズ③」のように
+   何通りも出てくるのでまとめる。
+   ただし「🌸617」のような、社名の分からないコードはまとめずに1つずつ残す */
+const NS_TAIL = /(日勤|夜勤|夕勤|早朝|午後勤|午後食事交替|食事交替|交替|[23２３]交替|フォークリフト|ピッキング|組立|製造|切断|溶接|塗装|洗浄|検査|計量|重機|仙台|茨城|千葉|熊谷|短期|年内|[0-9]+円|[0-9]+代|独身|既婚|男性|女性|編集|新着化|[①-⑳])+$/;
+const nsWord = v => /[ぁ-ゟ゠-ヿ一-鿿A-Z]/.test(v);
+function nsBase(s) {
+  const raw = nsNorm(nsClean(s));
+  let v = raw, p;
+  do {
+    p = v;
+    v = v.replace(NS_TAIL, '');
+    /* 末尾の数字は、落としても社名らしさが残るときだけ落とす */
+    const d = v.replace(/[0-9]+$/, '');
+    if (d !== v && d.length > 2 && nsWord(d)) v = d;
+  } while (v !== p && v.length > 2);
+  return v || raw || nsNorm(s);
+}
+/* 社名が残らず、記号と数字だけのもの。たどりようがないので印をつける */
+const nsNoName = s => !nsWord(String(s).toUpperCase());
+
+/* Indeedの掲載実績と、保存済みシートの突き合わせ。
+   シートは現場ごと（「日立建機龍ヶ崎組立」）、広告は会社ごとなので、
+   どちらも末尾を落とした社名で照らす */
+function noSheetList() {
+  const bases = [...new Set(siteList().map(s => nsBase(s.name)))].filter(b => b.length > 2);
+  const agg = new Map();
+  let period = '';
+  Object.values(S.ads || {}).filter(a => a && a.media === 'Indeed').forEach(a => {
+    period = a.period || period;
+    (a.groups || []).forEach(g => {
+      const nm = nsClean(g.name);
+      if (nsNorm(nm).length < 2) return;
+      const k = nsBase(nm) + '|' + (g.kyoten || a.kyoten || '');
+      const o = agg.get(k) ||
+        { name: nm, ky: g.kyoten || a.kyoten || '', imp: 0, click: 0, apply: 0, cost: 0, n: 0, names: [] };
+      if (nm.length < o.name.length) o.name = nm;   /* いちばん短い＝素の社名を採る */
+      const full = String(g.name || '').trim();
+      if (full && !o.names.includes(full)) o.names.push(full);
+      o.imp += +g.imp || 0; o.click += +g.click || 0; o.apply += +g.apply || 0;
+      o.cost += +g.cost || 0; o.n += +g.n || 0;
+      agg.set(k, o);
+    });
+  });
+  const all = [...agg.values()].map(o => {
+    const v = nsNorm(o.name), b = nsBase(o.name);
+    return { ...o, sheet: bases.some(sb => v.includes(sb) || sb.includes(b) || b.includes(sb)) };
+  });
+  const miss = all.filter(r => !r.sheet).sort((a, b) => b.imp - a.imp || b.cost - a.cost);
+  const have = all.filter(r => r.sheet);
+  const sum = (l, k) => l.reduce((s, r) => s + r[k], 0);
+  /* 逆に、シートはあるのに広告に出ていない現場 */
+  const idle = siteList().map(s => s.name)
+    .filter(n => !have.some(h => nsBase(h.name) === nsBase(n) ||
+      nsNorm(h.name).includes(nsBase(n)) || nsBase(n).includes(nsBase(h.name))));
+  return {
+    period, miss, idle, total: all.length, nHave: have.length,
+    impMiss: sum(miss, 'imp'), impHave: sum(have, 'imp'),
+    costMiss: sum(miss, 'cost'), costHave: sum(have, 'cost'),
+    applyMiss: sum(miss, 'apply'), applyHave: sum(have, 'apply'),
+    noName: miss.filter(r => nsNoName(r.name)).length,
+  };
+}
+
+function intakeDownloadNoSheet() {
+  const L = noSheetList();
+  if (!L.total) { toast('Indeedの掲載実績がまだ読み込まれていません', 'warn'); return; }
+  if (!L.miss.length) { toast('シートの無い企業はありません'); return; }
+  const rows = [['拠点', '企業名', '表示', 'クリック', '応募', '費用(円)', '掲載本数', 'CTR(%)', '備考', '広告での呼び名']];
+  L.miss.forEach(r => rows.push([
+    r.ky || '(不明)', r.name, r.imp, r.click, r.apply, r.cost, r.n,
+    r.imp ? (r.click / r.imp * 100).toFixed(2) : '',
+    nsNoName(r.name) ? '社名が分かりません（広告の呼び名がコードだけ）' : '',
+    r.names.join(' / '),
+  ]));
+  const q = v => (/[",\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+  saveFile('現場情報シートが無い企業.csv',
+    '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
+  toast(`${L.miss.length}社を書き出しました`);
+}
+
 /* ===== 画面 ===== */
 
 const CASE_SUBNAV = [['cases', '#/cases', '案件一覧'], ['intake', '#/intake', '現場情報']];
@@ -429,6 +528,44 @@ function viewIntake() {
     </tbody></table>
     ${q && !shown.length ? '<p class="small muted">見つかりません。</p>' : ''}`}
   </div>
+
+  ${noSheetPanel()}
+  </div>`;
+}
+
+/* そもそもシートが無い企業。「どこから書いてもらうか」を決めるための画面。
+   Indeedの掲載実績がまだ無いときは、出しても意味がないので丸ごと隠す */
+function noSheetPanel() {
+  const L = noSheetList();
+  if (!L.total) return '';
+  const yen = n => Number(n || 0).toLocaleString('ja-JP');
+  const pct = (a, b) => (a + b ? Math.round(a / (a + b) * 100) : 0);
+  const top = L.miss.filter(r => !nsNoName(r.name)).slice(0, 10);
+  return `<div class="panel">
+    <div class="row"><h3 style="margin:0">シートが無い企業</h3><span class="spacer"></span>
+      ${L.miss.length ? '<button class="btn" data-act="itdlnosheet">一覧を書き出す</button>' : ''}</div>
+    <p class="small muted">Indeedの掲載実績（${esc(L.period || '取得日不明')}）と、上のシートを突き合わせたものです。
+      広告の呼び名から社名を取り出して照らしているので、取りこぼしはありえます。</p>
+    ${!L.miss.length ? '<p class="small muted">掲載中の企業は、すべてシートがあります。</p>' : `
+    <table class="list"><thead><tr><th></th><th>社数</th><th>表示</th><th>費用</th><th>応募</th></tr></thead><tbody>
+      <tr><td>シートあり</td><td>${L.nHave}</td><td>${yen(L.impHave)}</td><td>${yen(L.costHave)}円</td><td>${L.applyHave}</td></tr>
+      <tr><td><b>シートなし</b></td><td><b>${L.miss.length}</b></td>
+        <td><b>${yen(L.impMiss)}</b></td><td><b>${yen(L.costMiss)}円</b></td><td><b>${L.applyMiss}</b></td></tr>
+    </tbody></table>
+    <p class="small" style="color:var(--warn)">費用の${pct(L.costMiss, L.costHave)}%が、シートの無い現場に出ています。</p>
+    ${L.noName ? `<p class="small muted">うち${L.noName}社は、広告の呼び名が社内コードだけで社名が分かりません。
+      書き出したCSVの備考欄に印をつけてあります。</p>` : ''}
+    ${top.length ? `<p class="small muted">表示の多い順に10社（社名の分かるものだけ）：</p>
+    <table class="list"><thead><tr><th>拠点</th><th>企業</th><th>表示</th><th>クリック</th><th>CTR</th><th>費用</th><th>応募</th><th>本数</th></tr></thead><tbody>
+      ${top.map(r => `<tr>
+        <td class="small muted">${esc(r.ky || '不明')}</td>
+        <td>${esc(r.name)}</td>
+        <td>${yen(r.imp)}</td><td>${yen(r.click)}</td>
+        <td class="small">${r.imp ? (r.click / r.imp * 100).toFixed(1) + '%' : ''}</td>
+        <td>${yen(r.cost)}円</td><td>${r.apply}</td>
+        <td class="small muted">${r.n}</td></tr>`).join('')}
+    </tbody></table>` : ''}
+    ${L.idle.length ? `<p class="small muted">逆に、シートはあるのにIndeedに出ていない現場：${L.idle.map(esc).join('・')}</p>` : ''}`}
   </div>`;
 }
 
