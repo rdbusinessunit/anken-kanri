@@ -194,7 +194,7 @@ function topTitles(c, n = 6) {
 }
 
 const awState = () => (S.aw = S.aw || {
-  kyoten: '', caseId: '', note: '', aim: 'ctr', angle: 'none',
+  kyoten: '', caseId: '', q: '', note: '', aim: 'ctr', angle: 'none',
   /* ペルソナ。pid が選んだ1人、pf が絞り込み、psort が並び順、pshow が出している人数 */
   pid: '', pf: { type: '', gen: '', fam: '', work: '', q: '' }, psort: 'fit', pshow: 12,
   /* 現場情報シート。案件とは別に選ぶ。選ぶと、その値を案件データに重ねて使う */
@@ -473,6 +473,26 @@ function awCaseList(kyoten) {
 }
 const awLabel = x => `${caseName(x)}｜${x.kyoten || '拠点未設定'}`;
 
+/* 案件を言葉で探すときに見る文字列。社名だけだと、別名や地名で探せない */
+const awBlob = x => [caseName(x), x.kyoten, (x.aliases || []).join(' '),
+  x.company.address, x.company.plant].filter(Boolean).join(' ').toLowerCase();
+
+/* 画面に出す案件。言葉を入れているときは拠点をまたいで探す。
+   「どの拠点だったか」を覚えていなくても見つけられるようにするため */
+function awShownList(A) {
+  const q = String(A.q || '').trim().toLowerCase();
+  const qs = q.split(/[\s　]+/).filter(Boolean);
+  const hit = qs.length
+    ? awCaseList('').filter(x => { const b = awBlob(x); return qs.every(w => b.includes(w)); })
+    : (A.kyoten ? awCaseList(A.kyoten === '拠点未設定' ? '' : A.kyoten) : []);
+  /* 選んである案件が一覧から外れても、選択が画面から消えないように残す。
+     下にその案件のプロンプトが出ているのに、上が空に見えると分からなくなる */
+  if (A.caseId && !hit.some(x => x.id === A.caseId) && S.cases[A.caseId]) {
+    hit.unshift(normalizeCase(S.cases[A.caseId]));
+  }
+  return hit;
+}
+
 function viewAdWrite() {
   const A = awState();
   /* ペルソナ一覧は重いので、この画面を開いたときに初めて読む。
@@ -484,7 +504,13 @@ function viewAdWrite() {
     .map(k => `${k}（${kyoN(k)}件）`);
   if (kyoN('')) kyoOpts.push(`拠点未設定（${kyoN('')}件）`);
   const kyoVal = A.kyoten ? kyoOpts.find(o => o.startsWith(A.kyoten + '（')) || '' : '';
-  const list = A.kyoten ? awCaseList(A.kyoten === '拠点未設定' ? '' : A.kyoten) : [];
+  const searching = !!String(A.q || '').trim();
+  const list = awShownList(A);
+  /* 一覧には「選んである案件」を足していることがあるので、件数は当たったものだけ数える */
+  const awQs = String(A.q || '').trim().toLowerCase().split(/[\s　]+/).filter(Boolean);
+  const hitN = awQs.length
+    ? list.filter(x => { const b = awBlob(x); return awQs.every(w => b.includes(w)); }).length
+    : list.length;
   const baseCase = A.caseId && S.cases[A.caseId] ? normalizeCase(S.cases[A.caseId]) : null;
   const site = A.siteId && S.sites[A.siteId] ? S.sites[A.siteId] : null;
   /* 現場情報シートを選んでいれば、その値を重ねたものを使う。案件データは書き換えない */
@@ -527,11 +553,16 @@ function viewAdWrite() {
       <div class="f"><label for="aw-kyoten">拠点</label>
         ${sel('aw-kyoten', kyoOpts, kyoVal, '選んでください')}
         <small>先に拠点を選ぶと、その拠点の案件だけが下に出ます</small></div>
+      <div class="f"><label for="aw-q">案件を言葉で探す</label>
+        <input class="inp" id="aw-q" data-awq value="${esc(A.q || '')}" placeholder="例：北越　LIXIL　土浦">
+        <small>社名・別名・拠点・住所から探します。入れると<b>拠点をまたいで</b>探すので、拠点が分からなくても大丈夫です</small></div>
       <div class="f"><label for="aw-case">案件</label>
-        ${A.kyoten
-          ? sel('aw-case', list.map(awLabel), baseCase ? awLabel(baseCase) : '', `選んでください（${list.length}件）`)
-          : '<select class="inp" id="aw-case" disabled><option>先に拠点を選んでください</option></select>'}
-        ${A.kyoten ? `<small>${esc(A.kyoten)} の案件 ${list.length}件</small>` : ''}</div>
+        ${list.length || A.kyoten || searching
+          ? sel('aw-case', list.map(awLabel), baseCase ? awLabel(baseCase) : '', `選んでください（${hitN}件）`)
+          : '<select class="inp" id="aw-case" disabled><option>拠点を選ぶか、言葉で探してください</option></select>'}
+        ${searching
+          ? `<small>${hitN ? `全拠点から ${hitN}件` : "見つかりません。言葉を減らしてください"}</small>`
+          : (A.kyoten ? `<small>${esc(A.kyoten)} の案件 ${list.length}件</small>` : '')}</div>
       <div class="f"><label for="aw-media">媒体</label>${sel('aw-media', Object.keys(MEDIA), A.media)}</div>
       <div class="f w2"><label for="aw-site">現場情報シート（任意）</label>
         ${sel('aw-site', siteList().map(s => s.name), A.siteId, `使わない（${siteList().length}件）`)}
@@ -758,7 +789,8 @@ function awChange(el) {
     A.kyoten = el.value.replace(/（\d+件）$/, '');
     A.caseId = ''; A.draft = ''; A.fields = null;
   } else if (el.id === 'aw-case') {
-    const hit = awCaseList(A.kyoten === '拠点未設定' ? '' : A.kyoten).find(x => awLabel(x) === el.value);
+    /* 検索中は拠点をまたいだ一覧から選んでいるので、同じ一覧から探す */
+    const hit = awShownList(A).find(x => awLabel(x) === el.value);
     A.caseId = hit ? hit.id : '';
     A.draft = ''; A.fields = null;
   } else if (el.id === 'aw-site') { A.siteId = el.value; A.draft = ''; A.fields = null; }

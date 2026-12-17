@@ -122,6 +122,7 @@ document.addEventListener('input', e => {
   if (t.dataset.filter === 'q') { S.filters.q = t.value; clearTimeout(S._qt); S._qt = setTimeout(() => { rerender(); const q = $('[data-filter="q"]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   /* ペルソナを言葉で探す欄。打つたびに作り直すと重いので、少し待ってから */
   if (t.dataset.itq !== undefined) { const I = intakeState(); I.q = t.value; clearTimeout(S._itq); S._itq = setTimeout(() => { rerender(); const e = $('[data-itq]'); if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); } }, 250); return; }
+  if (t.dataset.awq !== undefined) { const A = awState(); A.q = t.value; clearTimeout(S._awq); S._awq = setTimeout(() => { rerender(); const e = $('[data-awq]'); if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); } }, 250); return; }
   if (t.dataset.pq !== undefined) { const A = awState(); A.pf.q = t.value; A.pshow = 12; clearTimeout(S._pq); S._pq = setTimeout(() => { rerender(); const q = $('[data-pq]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   if (t.dataset.p !== undefined && S.draft && t.type !== 'checkbox' && t.type !== 'radio' && t.tagName !== 'SELECT') applyInput(t);
 });
