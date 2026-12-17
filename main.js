@@ -272,7 +272,7 @@ const ACT = {
   impsave: () => impSave(),
   impfeed: () => loadBoardFeeds(),
   awcopy: (b) => awCopy(b.dataset.k),
-  awsite: (b) => { const A = awState(); A.siteId = b.dataset.id || ''; A.draft = ''; A.fields = null; rerender(); },
+  awsite: (b) => awSetSite(b.dataset.id || ""),
   awsplit: () => awDoSplit(),
   awcopyf: (b) => awCopyField(b.dataset.k),
   awcopyv: (b) => awCopyVariant(b.dataset.k, b.dataset.i),

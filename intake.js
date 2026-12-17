@@ -356,6 +356,14 @@ function nsBase(s) {
   return v || raw || nsNorm(s);
 }
 /* 社名が残らず、記号と数字だけのもの。たどりようがないので印をつける */
+/* 画面に出すための名前。末尾の勤務形態だけ落として、字はそのまま残す
+   （nsBase は照合用に記号も全角も潰すので、人には読みにくい） */
+function nsHead(s) {
+  const c = nsClean(s);
+  let v = c, p;
+  do { p = v; v = v.replace(NS_TAIL, '').trim(); } while (v !== p && v.length > 2);
+  return v.length > 1 ? v : c;
+}
 const nsNoName = s => !nsWord(String(s).toUpperCase());
 
 /* ===== コードと社名の対応表 =====

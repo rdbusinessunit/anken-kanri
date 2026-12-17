@@ -493,6 +493,33 @@ function siteSuggest(c, q) {
   });
 }
 
+/* シートを先に選んだときに、その現場の案件をこちらで選ぶ。
+   1件しか当たらなければそれを選び、複数あるときは案件の欄を絞るだけにする。
+   どれか分からないのに選んでしまうと、別の現場の原稿ができてしまう */
+function awPickCaseForSite(A) {
+  const s = S.sites[A.siteId];
+  if (!s) return;
+  const base = nsBase(s.name);
+  if (base.length < 2) return;
+  const cands = awCaseList('').filter(c => {
+    const b = nsBase(caseName(c));
+    return b.length > 1 && (b.includes(base) || base.includes(b));
+  });
+  /* 当てはまる案件が無くても、探している言葉はこのシートのものに入れ替える。
+     前のシートの言葉が残っていると、関係のない会社で案件の欄が絞られてしまう */
+  A.q = nsHead(s.name);
+  if (!cands.length) return;
+  if (cands.length === 1) { A.caseId = cands[0].id; A.kyoten = cands[0].kyoten || ''; }
+  else if (!cands.some(c => c.id === A.caseId)) A.caseId = '';
+}
+
+/* シートを選び直す口を1つにまとめる（セレクトからも、候補ボタンからも通る） */
+function awSetSite(id) {
+  const A = awState();
+  A.siteId = id || ''; A.draft = ''; A.fields = null;
+  if (A.siteId) awPickCaseForSite(A);
+  rerender();
+}
 /* 画面に出す案件。言葉を入れているときは拠点をまたいで探す。
    「どの拠点だったか」を覚えていなくても見つけられるようにするため */
 function awShownList(A) {
@@ -814,7 +841,10 @@ function awChange(el) {
     const hit = awShownList(A).find(x => awLabel(x) === el.value);
     A.caseId = hit ? hit.id : '';
     A.draft = ''; A.fields = null;
-  } else if (el.id === 'aw-site') { A.siteId = el.value; A.draft = ''; A.fields = null; }
+  } else if (el.id === 'aw-site') {
+    A.siteId = el.value; A.draft = ''; A.fields = null;
+    if (A.siteId) awPickCaseForSite(A);
+  }
   else if (el.id === 'aw-draft') { A.draft = el.value; return; }
   else if (el.id.startsWith('aw-pf-')) {
     /* ペルソナの絞り込み。条件を変えたら、出す人数は最初に戻す */
