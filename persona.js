@@ -131,7 +131,27 @@ function ageOK(c, age) {
   return ps.some(p => (!filled(p.ageMin) || age >= +p.ageMin) && (!filled(p.ageMax) || age <= +p.ageMax));
 }
 
-/* 1人ぶんの点数。合う重視ポイント1つにつき2点、働き方が合えば3点、ちがえば-4点。
+/* 事実の「珍しさ」。560件ぜんぶが持っている社会保険と、23件しかない寮を
+   同じ2点で数えると、どの案件でも同じ人が上に来てしまう。
+   少ない案件しか持たない事実ほど重く見る（案件が増えたら計算し直す） */
+let FACT_W = null;
+function factWeights() {
+  const cs = Object.values(S.cases).map(normalizeCase);
+  const df = {}, w = {}, n = cs.length || 1;
+  cs.forEach(c => { for (const k of caseFacts(c).keys()) df[k] = (df[k] || 0) + 1; });
+  /* 重みは先に全部出しておく。3万人ぶん数えるので、1人ずつ計算させない */
+  for (const k in df) w[k] = Math.log(n / (df[k] + 1)) + 0.3;
+  FACT_W = { n, df, w, max: Math.log(n) + 0.3 };
+  return FACT_W;
+}
+/* どの案件にも無い決め手（外国語サポートなど）は、いちばん重いものとして扱う */
+function factW(k) {
+  const F = FACT_W || factWeights();
+  return F.w[k] != null ? F.w[k] : F.max;
+}
+
+/* 1人ぶんの点数。満たせた決め手を足し、満たせない決め手を引く（珍しい事実ほど重い）。
+   働き方が合えば+3点、ちがえば-4点。
    点のつけ方そのものより、「なぜその順なのか」が画面で見えることを優先している */
 function scorePersona(row, facts, work) {
   const pts = pval(row, 'pts') || [];
@@ -147,7 +167,12 @@ function scorePersona(row, facts, work) {
     /* フルタイムの製造案件とは合いにくい。ただし断定はできないので軽めに引く */
     fit = '要確認'; bonus = -2;
   }
-  return { score: hit.length * 2 + bonus, hit, miss, fit };
+  /* 満たせた決め手を足し、満たせなかった決め手を引く。どちらも珍しさで重みをつける。
+     満たせた数だけで数えると、決め手の多い人ほど上に来て、
+     その人のいちばんの望みを満たせていなくても1位になってしまう */
+  const got = hit.reduce((a, k) => a + factW(k), 0);
+  const lost = miss.reduce((a, k) => a + factW(k), 0);
+  return { score: got - lost * 0.7 + bonus, hit, miss, fit, got, lost };
 }
 
 /* 選んだ人が案件と合っていないときの注意書き。
@@ -198,6 +223,8 @@ function personaList(c, f, sortByFit) {
   const total = rows.length;
   /* 年齢が合わない人は、案件を選んでいるときだけ外す */
   if (c) rows = rows.filter(r => ageOK(c, +pval(r, 'age')));
+  /* 案件が増減していたら重みを計算し直す。1人ずつ確かめると560件の数え直しが3万回走る */
+  if (!FACT_W || FACT_W.n !== (Object.keys(S.cases).length || 1)) factWeights();
   const scored = rows.map(r => ({ row: r, ...(c ? scorePersona(r, facts, work) : { score: 0, hit: [], miss: [], fit: '' }) }));
   if (c && sortByFit) scored.sort((a, b) => b.score - a.score || String(pval(a.row, 'id')).localeCompare(String(pval(b.row, 'id'))));
   return { rows: scored, total, hidden: total - rows.length, facts };
@@ -263,6 +290,58 @@ function personaDetail(row, L) {
 }
 
 /* 2番のパネルの中身。選択中の人・絞り込み・候補の一覧 */
+/* 判定できない事実と、それを埋める現場情報シートの欄。
+   「人が足りない」のではなく「書いていないから選べない」ことを画面で言うため */
+const FACT_SRC = {
+  '勤務時間・残業少なめ': ['残業', c => (c.positions || []).some(p => filled(p.overtimeH))],
+  '休みの取りやすさ': ['年間休日', c => filled((c.hearing || {}).annualHolidays)],
+  '職場の雰囲気・人間関係': ['人間関係', c => filled((c.kengaku || {}).q23)],
+  '長期安定・正社員登用': ['転籍実績', c => filled((c.kengaku || {}).q36)],
+  '軽作業・体への負担': ['作業姿勢', c => (c.positions || []).some(p => filled(p.posture))],
+  '未経験・ブランク歓迎': ['資格・経験', c => (c.positions || []).some(p => filled(p.qualification))],
+};
+
+/* その決め手を持っている人が何人いるか。3万件を毎回数えないように1度だけ */
+let PTS_N = null;
+function ptsCount() {
+  if (PTS_N || !PERSONAS) return PTS_N || {};
+  const n = {};
+  PERSONAS.rows.forEach(r => (pval(r, 'pts') || []).forEach(k => { n[k] = (n[k] || 0) + 1; }));
+  PTS_N = n;
+  return n;
+}
+
+/* この案件は誰に向いているのかを、人を選ぶ前に出す。
+   「どのペルソナを選べばいいか分からない」の多くは、
+   案件側に判定材料が無いことが原因なので、何が足りないかも一緒に出す */
+function audiencePanel(c) {
+  if (!c || !PERSONAS) return '';
+  const facts = caseFacts(c);
+  const N = ptsCount(), tot = PERSONAS.rows.length;
+  const pc = k => N[k] || 0;
+  const pct = v => Math.round(v / tot * 100);
+  /* 強み：この案件にあって、人が決め手にしているもの。多くの人が欲しがる順 */
+  const strong = [...facts.entries()].filter(([k]) => pc(k) > 0)
+    .sort((a, b) => pc(b[0]) - pc(a[0]));
+  /* 判定できないもの：事実が無く、もとになる欄も空のもの */
+  const blind = Object.entries(FACT_SRC).filter(([k, [, has]]) => !facts.has(k) && !has(c))
+    .sort((a, b) => pc(b[0]) - pc(a[0]));
+  const reach = strong.length ? Math.max(...strong.map(([k]) => pc(k))) : 0;
+  const li = (k, why) => `<li><b>${esc(k)}</b>${why ? `<span class="muted">（${esc(why)}）</span>` : ''}
+    <span class="num">${pc(k).toLocaleString()}人・${pct(pc(k))}%</span></li>`;
+  return `<div class="aud">
+    <h4>この案件が向いている人</h4>
+    ${strong.length ? `<div class="audcol"><div class="audhd">案件にある強み</div>
+      <ul>${strong.map(([k, why]) => li(k, why)).join('')}</ul>
+      <p class="small muted">いちばん多い強みを決め手にしている人が ${reach.toLocaleString()}人います。下の絞り込みの目安にしてください</p></div>`
+      : '<p class="small">この案件から読み取れる強みがありません。時給・休日・作業内容を入れると出ます</p>'}
+    ${blind.length ? `<div class="audcol warn"><div class="audhd">書いていないので判定できないもの</div>
+      <ul>${blind.map(([k, [field]]) => `<li><b>${esc(k)}</b><span class="muted">（現場情報シートの「${esc(field)}」が空）</span>
+        <span class="num">${pc(k).toLocaleString()}人・${pct(pc(k))}%</span></li>`).join('')}</ul>
+      <p class="small muted">ここを書くと、この人たちに当てられるようになります</p></div>` : ''}
+  </div>`;
+}
+
 function personaPanel(c, A) {
   if (!PERSONAS) {
     return personaErr
@@ -270,6 +349,7 @@ function personaPanel(c, A) {
            <span class="spacer"></span><button class="btn sm" data-act="awpretry">もう一度読み込む</button></div>`
       : '<p class="small muted">ペルソナ一覧を読み込んでいます…（1万件あるので少し待ちます）</p>';
   }
+  const aud = audiencePanel(c);
   const f = A.pf || (A.pf = { type: '', gen: '', fam: '', work: '', q: '' });
   const byFit = !!c && A.psort !== 'id';
   const L = personaList(c, f, byFit);
@@ -289,7 +369,7 @@ function personaPanel(c, A) {
       ${why ? `<span style="color:var(--ink-2)">${esc(why)}</span>` : ''}</label>`;
   }).join('');
 
-  return `${cur ? personaDetail(cur, L) : ''}
+  return `${aud}${cur ? personaDetail(cur, L) : ''}
     <div class="fg">
       ${sel('type', 'ペルソナタイプ', O.type)}
       ${sel('gen', '年代', O.gen)}
