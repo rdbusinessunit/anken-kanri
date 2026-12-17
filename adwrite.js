@@ -477,6 +477,22 @@ const awLabel = x => `${caseName(x)}｜${x.kyoten || '拠点未設定'}`;
 const awBlob = x => [caseName(x), x.kyoten, (x.aliases || []).join(' '),
   x.company.address, x.company.plant].filter(Boolean).join(' ').toLowerCase();
 
+/* 選んだ案件（まだ選んでいなければ探している言葉）に当てはまりそうな現場情報シート。
+   シートは現場ごと（「北越ペーパーテック製造」）、案件は会社ごと（「北越ペーパーテック3交替」）なので、
+   intake.js と同じやり方で、末尾の勤務形態などを落とした社名どうしで照らす */
+function siteSuggest(c, q) {
+  const src = c ? caseName(c) : String(q || '').trim();
+  if (!src) return [];
+  const key = nsBase(src), raw = nsNorm(src);
+  /* 1文字だと当たりすぎるので出さない */
+  if (key.length < 2 && raw.length < 2) return [];
+  return siteList().filter(s => {
+    const sb = nsBase(s.name), sn = nsNorm(s.name);
+    if (sb.length < 2) return false;
+    return raw.includes(sb) || sn.includes(key) || (key.length > 1 && key.includes(sb));
+  });
+}
+
 /* 画面に出す案件。言葉を入れているときは拠点をまたいで探す。
    「どの拠点だったか」を覚えていなくても見つけられるようにするため */
 function awShownList(A) {
@@ -488,7 +504,7 @@ function awShownList(A) {
   /* 選んである案件が一覧から外れても、選択が画面から消えないように残す。
      下にその案件のプロンプトが出ているのに、上が空に見えると分からなくなる */
   if (A.caseId && !hit.some(x => x.id === A.caseId) && S.cases[A.caseId]) {
-    hit.unshift(normalizeCase(S.cases[A.caseId]));
+    hit.push(normalizeCase(S.cases[A.caseId]));
   }
   return hit;
 }
@@ -512,6 +528,8 @@ function viewAdWrite() {
     ? list.filter(x => { const b = awBlob(x); return awQs.every(w => b.includes(w)); }).length
     : list.length;
   const baseCase = A.caseId && S.cases[A.caseId] ? normalizeCase(S.cases[A.caseId]) : null;
+  /* 案件を選んでいればその社名から、まだなら探している言葉から、シートの候補を出す */
+  const sug = siteSuggest(baseCase, A.q);
   const site = A.siteId && S.sites[A.siteId] ? S.sites[A.siteId] : null;
   /* 現場情報シートを選んでいれば、その値を重ねたものを使う。案件データは書き換えない */
   const c = site ? siteOverlay(baseCase, site) : baseCase;
@@ -566,6 +584,9 @@ function viewAdWrite() {
       <div class="f"><label for="aw-media">媒体</label>${sel('aw-media', Object.keys(MEDIA), A.media)}</div>
       <div class="f w2"><label for="aw-site">現場情報シート（任意）</label>
         ${sel('aw-site', siteList().map(s => s.name), A.siteId, `使わない（${siteList().length}件）`)}
+        ${sug.length ? '<div class="sugrow"><span>この案件のシートはこれだと思います：</span>' +
+          sug.map(s => `<button class="sugbtn${A.siteId === s.name ? ' on' : ''}" data-act="awsite" data-id="${esc(s.name)}">${esc(s.name)}</button>`).join('') +
+          (A.siteId ? '<button class="sugbtn" data-act="awsite" data-id="">使わない</button>' : '') + '</div>' : ''}
         <small>現場を見た人が書いたものです。選ぶと、その値を案件データに重ねて使います（案件は書き換えません）</small></div></div>
     ${site ? `<div class="banner info" style="margin-top:10px">現場情報シート <b>${esc(site.name)}</b> の
       ${siteFilled(site).length}項目を重ねています：${siteFilled(site).map(([k]) => esc(k)).join('・')}</div>` : ''}

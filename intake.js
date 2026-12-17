@@ -325,6 +325,8 @@ function intakeDownloadMissing() {
    まず飾りを落として、社名だけにする */
 const nsClean = s => String(s || '')
   .replace(/【[^】]*】/g, ' ')
+  /* 名前の頭に付けた目印（▼ や . など）は、社名の一部ではないので外す */
+  .replace(/^[\s　]*[▼▲★☆■□●○◆◇※.．]+[\s　]*/, '')
   .replace(/^[\s　]*N\d+/i, ' ')
   .split('/')[0]
   .replace(/[-－]\d+$/, '')

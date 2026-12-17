@@ -77,6 +77,13 @@ h1,h2,h3{text-wrap:balance;margin:0}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:13.5px;font-weight:700;white-space:nowrap;background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line-2)}
 .chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85}
 .chip.plain::before{display:none}
+/* 現場情報シートの候補。押すとそのシートを使う */
+.sugrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.sugrow>span{font-size:12.5px;color:var(--ink-2)}
+.sugbtn{padding:3px 10px;border-radius:999px;font-size:13px;font-weight:700;cursor:pointer;
+  background:var(--surface-2);color:var(--ink-1);border:1px solid var(--line-2)}
+.sugbtn:hover{border-color:var(--accent)}
+.sugbtn.on{background:var(--accent);color:var(--accent-ink);border-color:transparent}
 .mtag{display:inline-block;white-space:nowrap;padding:1px 9px;border-radius:999px;font-size:13.5px;font-weight:700;letter-spacing:0;background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line-2)}
 .mtag.m1{background:var(--m1-soft);color:var(--m1);border-color:transparent}
 .mtag.m2{background:var(--m2-soft);color:var(--m2);border-color:transparent}
@@ -520,7 +527,7 @@ try { var t0 = localStorage.getItem('bring-theme') || 'light'; if (t0 === 'light
 /* 画面の更新が利用者に届くようにする仕組み
    ・JavaScriptは5分ごとに新しいものを取りにいく
    ・version.json の版番号がこのページより新しければ、自動で読み直す */
-const APP_VERSION = "202612171133";
+const APP_VERSION = "202612171407";
 (function () {
   var files = ["config.js","ref.js","core.js","caseview.js","docs.js","postings.js","ads.js","intake.js","intakefile.js","kata.js","personas-hash.js","persona.js","adwrite.js","xlsxfill.js","main.js"];
   var q = "?v=" + Math.floor(Date.now() / 300000);
