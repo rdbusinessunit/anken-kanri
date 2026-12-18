@@ -91,7 +91,7 @@ function viewList() {
 }
 
 /* ===== 案件画面 ===== */
-const TABS = [['a1', '① 簡易求人'], ['a2', '② 稟議'], ['a3', '③ 詳細・勤務説明'], ['kg', '現場実態'], ['log', '履歴・管理']];
+const TABS = [['a1', '① 簡易求人'], ['a2', '② 稟議'], ['a3', '③ 詳細・勤務説明'], ['kg', '見学メモ'], ['log', '履歴・管理']];
 function ensureDraft(r) {
   if (r.view === 'new') {
     if (S.draftId !== 'new') {
@@ -197,7 +197,7 @@ function flowPanel(c, stored) {
     return `<div class="panel"><h3>進め方</h3><ol class="flowv">
       <li class="wait"><span class="dot">1</span><div><div class="t">① 簡易求人を入力</div><div class="d">拠点・就業先・職種・単価・勤務時間。原価率が${C.threshold}%以下なら、稟議の前にRDへ発注できます。</div></div></li>
       <li><span class="dot">2</span><div><div class="t">② 稟議を上申</div><div class="d">企業情報・契約内容・職業分類。</div></div></li>
-      <li><span class="dot">3</span><div><div class="t">承認後 ③ 詳細を入力</div><div class="d">ヒアリング・勤務説明書・現場実態。③がないと面接・進捗報告は行いません。</div></div></li>
+      <li><span class="dot">3</span><div><div class="t">承認後 ③ 詳細を入力</div><div class="d">ヒアリング・勤務説明書・見学メモ。③がないと面接・進捗報告は行いません。</div></div></li>
     </ol><div style="margin-top:8px">${gaugeHTML(g.max)}</div><p class="small muted" style="margin:8px 0 0">まず「保存」で受注登録されます。</p></div>`;
   }
   const f = stored.flow, g = gate(stored), rs = f.ringi.state, dirty = S.dirty;
@@ -436,7 +436,7 @@ function formA3(c) {
     ));
 }
 
-/* ---- 現場実態 ---- */
+/* ---- 見学メモ ---- */
 function formKG(c) {
   let cat = '';
   const rows = KENGAKU.map(([ct, k, q, h]) => {

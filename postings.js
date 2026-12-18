@@ -31,7 +31,7 @@ function viewPostings() {
   const docs = adDocs();
   const srcLine = docs.length ? docs.map(d => `${d.media}${d.kyoten ? '（' + d.kyoten + '）' : ''} ${d.period || fmtD(d.importedAt)}`).join('　') : '';
   // 媒体別の件数（取込データのある媒体は取込から、ない媒体は手入力の掲載から）
-  const F0 = S.adf || (S.adf = { q: '', sort: 'n', media: '', st: '' });
+  const F0 = S.adf || (S.adf = { q: '', sort: 'n', media: '', st: '', bq: '' });
   const inK = s => !pk || s.kyoten === pk;
   const mRows = media.map(m => {
     if (adLoaded(m)) {
@@ -82,7 +82,16 @@ function viewPostings() {
     </tbody></table></div>${siteRows.length > 120 ? `<p class="small muted">ほか${siteRows.length - 120}件。検索で絞り込んでください。</p>` : ''}
     <p class="small muted">同じ現場の求人は1行にまとめています（例：Indeedの「日立建機龍ヶ崎フォークリフト」は求人ボックスのラベル「日立建機龍ヶ崎」の行へ）。表示・応募・費用は各CSVの集計期間の合計です。</p></section>` : '';
   // 台帳の案件ボード
-  const byK = {}; cases.forEach(c => (byK[c.kyoten || '拠点未設定'] = byK[c.kyoten || '拠点未設定'] || []).push(c));
+  /* 560件を全部出すと53画面ぶんになる。言葉で絞れるようにして、出す数も区切る */
+  const bq = String(S.adf.bq || '').trim().toLowerCase();
+  const bqs = bq.split(/[\s　]+/).filter(Boolean);
+  const bBlob = c => [caseName(c), c.kyoten, (c.aliases || []).join(' '),
+    c.company.address, c.tanto].filter(Boolean).join(' ').toLowerCase();
+  const bCases = bqs.length ? cases.filter(c => { const b = bBlob(c); return bqs.every(w => b.includes(w)); }) : cases;
+  const BOARD_MAX = 120;
+  const bShown = bqs.length ? bCases : bCases.slice(0, BOARD_MAX);
+  const bHidden = bCases.length - bShown.length;
+  const byK = {}; bShown.forEach(c => (byK[c.kyoten || '拠点未設定'] = byK[c.kyoten || '拠点未設定'] || []).push(c));
   const cols = 5 + media.length;
   const cellFor = (c, m, groups, ps) => {
     const mp = ps.filter(p => p.media === m);
@@ -105,8 +114,10 @@ function viewPostings() {
     ${tiles}
     ${matrix ? `<h2 style="font-size:17px;margin:0 0 8px">拠点×媒体の求人数</h2>${matrix}<p class="small muted">「○案件」は同じ現場をまとめた数。${adDocs().some(d => d.media === '求人BOX' && Object.keys(d.byKyoten || {}).some(isUnk)) ? '求人ボックスの「（未区分）」は勤務先名・電話番号・同名のIndeed案件のどれでも拠点が決まらなかった求人です（取込画面で拠点を付けられます）。' : ''}</p>` : ''}
     ${siteTable}
-    <h2 style="font-size:17px;margin:26px 0 8px">台帳の案件</h2>
+    <div class="row" style="margin:26px 0 8px"><h2 style="font-size:17px">台帳の案件（${bCases.length}件）</h2><span class="spacer"></span>
+      <input class="inp" style="width:220px" type="search" data-adf="bq" value="${esc(S.adf.bq || '')}" placeholder="社名・担当・住所で検索" aria-label="台帳の案件を検索"></div>
     <div class="scroll-x"><table class="list board"><thead><tr><th>案件</th>${media.map(m => `<th style="text-align:center">${mtag(m)}</th>`).join('')}<th style="text-align:right">合計</th><th style="text-align:right">応募 直近3ヶ月</th><th style="text-align:right">入社 累計</th><th>RD</th></tr></thead><tbody>${body || `<tr><td colspan="${cols}" class="empty">案件がありません</td></tr>`}</tbody></table></div>
+    ${bHidden > 0 ? `<p class="small muted">多いので${BOARD_MAX}件だけ出しています（ほか${bHidden}件）。上の検索で絞り込んでください。</p>` : ''}
     <p class="small muted">行を押すと掲載の登録・修正日・応募実績・AI診断を開きます。取込データのある媒体（${AD_MEDIA.filter(adLoaded).join('・') || 'なし'}）は、案件名・案件番号・住所で台帳の案件に自動で紐づけています。応募実績は${S.stats ? `応募シート（${esc(S.stats.source || '')}・${fmtD(S.stats.importedAt)}取込）` : '応募シート未取込'}から。</p>
     ${unreg.length ? `<section class="unreg"><h2>応募シートにあるが、台帳にない案件名（直近3ヶ月の応募順）</h2><p class="small muted" style="margin:0 0 8px">同じ案件でも名前の書き方が揃っていないと別案件として数えられます。台帳に登録するか、既存案件の「応募シートでの名称」に追加してください。</p>
       <div class="scroll-x"><table class="list"><thead><tr><th>応募シート上の名称</th><th>拠点</th><th style="text-align:right">直近3ヶ月</th><th style="text-align:right">累計</th><th style="text-align:right">入社</th><th></th></tr></thead><tbody>${unreg.slice(0, 15).map(u => `<tr><td>${esc(u.name)}</td><td class="small">${esc(u.kyoten)}</td><td class="n" style="text-align:right">${u.recent}</td><td class="n" style="text-align:right">${u.total}</td><td class="n" style="text-align:right">${u.nyusha || '—'}</td><td style="text-align:right"><a class="btn sm" href="#/new?name=${encodeURIComponent(u.name)}&kyoten=${encodeURIComponent(u.kyoten)}">案件として登録</a></td></tr>`).join('')}</tbody></table></div>${unreg.length > 15 ? `<p class="small muted">ほか${unreg.length - 15}件</p>` : ''}</section>` : ''}`;
@@ -168,7 +179,7 @@ function caseBrief(c) {
     職種: c.positions.map(p => ({ 職種: p.name, 勤務形態: p.shiftType, 時給: +p.pay || null, 原価率: rate(p) != null ? pct(rate(p)) : '不明', 一般賃金との差: (w => w.ok == null ? '不明' : Math.round(w.diff) + '円')(wageCheck(c, p)), 月収例: monthly(p).total || null, 年齢: `${p.ageMin || ''}〜${p.ageMax || '上限なし'}`, 性別: p.sex, 勤務時間: p.shifts.filter(s => s.start).map(s => `${s.label} ${shiftText(s)} 休憩${s.breakMin}分`), 仕事内容: detailText(p), 資格: p.qualification, 作業姿勢: p.posture, 残業月: p.overtimeH, 募集人数: p.headcount })),
     職場の特徴: meritLines(c),
     休日: c.work.holidays, 年間休日: c.hearing.annualHolidays, 職場環境: c.hearing.environment, 設備: c.facilities.checks,
-    現場実態: Object.fromEntries(KENGAKU.filter(q => filled(c.kengaku[q[1]])).map(q => [q[2], c.kengaku[q[1]] + (c.kengaku[q[1] + '_n'] ? '（' + c.kengaku[q[1] + '_n'] + '）' : '')])),
+    見学メモ: Object.fromEntries(KENGAKU.filter(q => filled(c.kengaku[q[1]])).map(q => [q[2], c.kengaku[q[1]] + (c.kengaku[q[1] + '_n'] ? '（' + c.kengaku[q[1] + '_n'] + '）' : '')])),
     エリア相場時給: c.market.wage || '未入力', 相場メモ: c.market.note,
     原価率しきい値: cfg().threshold + '%', 原価率最大: g.max != null ? pct(g.max) : '不明',
     掲載: postingsOf(c.id).map(p => ({ 媒体: p.media, 件数: p.count, 状態: p.status, 掲載日数: p.start ? daysSince(p.start) : '不明', 表示: p.imp || null, クリック: p.click || null, 応募: p.apply || null, CTR: +p.imp && +p.click ? pct(p.click / p.imp) : null })),

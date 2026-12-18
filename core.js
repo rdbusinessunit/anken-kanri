@@ -51,7 +51,7 @@ const OPT = {
 };
 // 勤務形態ごとの勤務時間欄。入社直後は日勤で教育することが多いので、日勤以外は＋1欄
 const SHIFT_PRESET = { '日勤': ['日勤'], '夜勤': ['日勤（教育）', '夜勤'], '2交替': ['日勤（教育）', '1直', '2直'], '3交替': ['日勤（教育）', '1直', '2直', '3直'], '変則': ['日勤（教育）', 'シフト①', 'シフト②', 'シフト③'] };
-// 現場実態ヒアリング（プロテリアル金属の見学メモ様式）。作業内容・立ち座り・完成品は職種欄、暑さ・重さ・きれいさは「ざっくりメリット・デメリット」で入力するため除外
+// 見学メモのヒアリング（プロテリアル金属の見学メモ様式）。作業内容・立ち座り・完成品は職種欄、暑さ・重さ・きれいさは「ざっくりメリット・デメリット」で入力するため除外
 const KENGAKU = [
   ['職場の周辺環境', 'q01', '職場の周辺環境', ''],
   ['職場の周辺環境', 'q02', '工場の見た目（企業規模）', ''],
@@ -326,7 +326,7 @@ function normalizeCase(c) {
   out.merit = { notes: om.notes || '' };
   if (!c.merit && kg.q05 && out.positions.every(p => !p.product)) out.positions.forEach(p => { p.product = kg.q05; });
   if (!out.merit.notes) {
-    // 旧データ（暑さ・重さ・きれいさ・お弁当・駐車場・現場実態の該当項目）を特記事項にまとめる
+    // 旧データ（暑さ・重さ・きれいさ・お弁当・駐車場・見学メモの該当項目）を特記事項にまとめる
     const j = k => [kg[k], kg[k + '_n']].filter(Boolean).join('／');
     const un = (v, pre, post) => filled(v) ? `${pre}${v}${post}` : '';
     out.merit.notes = [
@@ -425,7 +425,7 @@ function check(c, a) {
     if (r.shifts) { total++; if (!pos.shifts.some(s => s.start && s.end)) miss.push('勤務時間' + tag); }
     if (r.detailMin) { total++; if (detailLen(pos) < r.detailMin) miss.push(`仕事内容${r.detailMin}字以上` + tag); }
   });
-  if (r.kengakuMin) { total++; const n = kengakuCount(c); if (n < r.kengakuMin) miss.push(`現場実態${r.kengakuMin}項目以上（${n}）`); }
+  if (r.kengakuMin) { total++; const n = kengakuCount(c); if (n < r.kengakuMin) miss.push(`見学メモ${r.kengakuMin}項目以上（${n}）`); }
   return { total, done: total - miss.length, miss, ok: miss.length === 0 };
 }
 const missSet = (c, a) => new Set(check(c, a).miss);
@@ -526,7 +526,7 @@ function labelOf(p) {
   const q = p.replace(/^positions\.(\d+)\./, (m, i) => { pre = `職種${+i + 1} `; return 'positions.*.'; })
     .replace(/shifts\.(\d+)\./, (m, i) => { pre += `勤務時間${+i + 1} `; return 'shifts.*.'; })
     .replace(/teate\.(\d+)\./, (m, i) => { pre += `手当${+i + 1} `; return 'teate.*.'; });
-  const kg = p.match(/^kengaku\.(q\d+)(_n)?$/); if (kg) { const q2 = KENGAKU.find(x => x[1] === kg[1]); return '現場実態：' + (q2 ? q2[2] : kg[1]) + (kg[2] ? '（補足）' : ''); }
+  const kg = p.match(/^kengaku\.(q\d+)(_n)?$/); if (kg) { const q2 = KENGAKU.find(x => x[1] === kg[1]); return '見学メモ：' + (q2 ? q2[2] : kg[1]) + (kg[2] ? '（補足）' : ''); }
   return pre + (LABELS[q] || p);
 }
 const isRingiRel = p => /^positions\.\d+\.(bill|pay|teate)/.test(p) || /^ringi\./.test(p);

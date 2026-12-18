@@ -140,7 +140,7 @@ function intakePath(f, pi) {
 function intakeTemplate() {
   const sec = (title, list) => `━━━ ${title} ━━━\n` + list.map(f =>
     `${f.label}：\n　（${f.hint || ''}${f.hint ? '／' : ''}例：${String(f.ex).replace(/\n/g, ' ／ ')}）`).join('\n');
-  return `【${'企業情報シート'}】
+  return `【${'現場情報シート'}】
 この形のまま、コロンのうしろに書いて返してください。
 分からない項目は空のままで大丈夫です。行ごと消してもかまいません。
 
@@ -312,7 +312,7 @@ function intakeDownloadMissing() {
   const rows = intakeMissingCsv();
   if (rows.length < 2) { toast('足りない項目はありません', 'warn'); return; }
   const q = v => (/[",\r\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v);
-  saveFile('現場情報_足りない項目.csv',
+  saveFile('現場情報シート_足りない項目.csv',
     '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
   toast(`${rows.length - 1}件の空欄を書き出しました`);
 }
@@ -540,7 +540,7 @@ function noSheetByKyoten(L) {
 
 /* ===== 画面 ===== */
 
-const CASE_SUBNAV = [['cases', '#/cases', '案件一覧'], ['intake', '#/intake', '現場情報']];
+const CASE_SUBNAV = [['cases', '#/cases', '案件一覧'], ['intake', '#/intake', '現場情報シート']];
 const caseSubnav = cur => `<nav class="subnav">${CASE_SUBNAV.map(([k, h, l]) =>
   `<a href="${h}"${k === cur ? ' aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>`;
 
@@ -558,7 +558,7 @@ function viewIntake() {
     <td class="small">${esc(String(v).slice(0, 80))}</td></tr>`;
 
   return `<div class="awpage">
-  <div class="pagehead"><div><div class="eyebrow">SITES</div><h1>現場情報</h1></div>
+  <div class="pagehead"><div><div class="eyebrow">SITES</div><h1>現場情報シート</h1></div>
     <span class="sub">求人を作るための材料です。案件データは書き換えません</span>
     <span class="spacer"></span><span class="sub">${sites.length}件</span></div>
   ${caseSubnav('intake')}
@@ -634,7 +634,7 @@ function viewIntake() {
   })() : ''}
 
   <div class="panel">
-    <div class="row"><h3 style="margin:0">保存されている現場情報</h3><span class="spacer"></span>
+    <div class="row"><h3 style="margin:0">保存されている現場情報シート</h3><span class="spacer"></span>
       ${sites.length ? '<button class="btn" data-act="itdlmiss">足りない項目だけ書き出す</button>' : ''}
       <input class="inp" id="it-q" data-itq value="${esc(I.q || '')}" placeholder="名前で探す" style="max-width:220px"></div>
     ${sites.length ? `<p class="small muted">空いている最低限の項目だけを、1枚のCSVにまとめて書き出せます。
@@ -760,7 +760,7 @@ async function intakeSaveBook() {
   const wasMerge = !!I.merge;
   I.book = null; I.merge = false; I.text = '';
   rerender();
-  toast(`${ok}件の現場情報を${wasMerge ? '更新' : '保存'}しました`);
+  toast(`${ok}件の現場情報シートを${wasMerge ? '更新' : '保存'}しました`);
 }
 
 function intakeEditOpen(id) {
@@ -779,7 +779,7 @@ async function intakeEditSave() {
 
 async function intakeDelete(id) {
   const s = S.sites[id]; if (!s) return;
-  if (!confirm(`「${s.name}」の現場情報を削除します。よろしいですか。`)) return;
+  if (!confirm(`「${s.name}」の現場情報シートを削除します。よろしいですか。`)) return;
   await Store.del('sites', id);
   const I = intakeState(); if (I.editId === id) { I.editId = ''; I.edit = null; }
   rerender();
@@ -796,6 +796,6 @@ async function intakeCopyFormat() {
 
 /* メモ帳やExcelで開いても文字化けしないよう、先頭にBOMを付けて保存する */
 function intakeDownloadFormat() {
-  saveFile('企業情報シート.txt', '﻿' + intakeTemplate().replace(/\n/g, '\r\n'), 'text/plain;charset=utf-8');
-  toast('企業情報シート.txt を保存しました');
+  saveFile('現場情報シート.txt', '﻿' + intakeTemplate().replace(/\n/g, '\r\n'), 'text/plain;charset=utf-8');
+  toast('現場情報シート.txt を保存しました');
 }

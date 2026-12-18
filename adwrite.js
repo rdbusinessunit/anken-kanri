@@ -193,7 +193,7 @@ function topTitles(c, n = 6) {
     .filter(r => r.title && !seen.has(r.title.slice(0, 20)) && seen.add(r.title.slice(0, 20))).slice(0, n);
 }
 
-const awState = () => (S.aw = S.aw || {
+const AW_DEFAULTS = {
   kyoten: '', caseId: '', q: '', note: '', aim: 'ctr', angle: 'none', pat: '',
   /* ペルソナ。pid が選んだ1人、pf が絞り込み、psort が並び順、pshow が出している人数 */
   pid: '', pf: { type: '', gen: '', fam: '', work: '', q: '' }, psort: 'fit', pshow: 12,
@@ -202,7 +202,56 @@ const awState = () => (S.aw = S.aw || {
   media: 'Airワーク', draft: '',
   exProduct: false, exProcess: false,
   mode: 'full', lenOn: false, lenBody: 700, lenWant: 300,
-});
+  /* 案件ごとに、前回この案件で使った設定。案件を選び直したときに戻す */
+  perCase: {},
+};
+/* この画面で覚えておくもの。fields（組み立て途中の原稿）は作り直せるので残さない */
+const AW_KEEP = ['kyoten', 'caseId', 'q', 'aim', 'angle', 'pat', 'pid', 'pf', 'psort',
+  'siteId', 'media', 'exProduct', 'exProcess', 'mode', 'lenOn', 'lenBody', 'lenWant', 'perCase'];
+/* 案件ごとに覚えておくもの。別の案件に移ると中身が変わるべきもの */
+const AW_PER_CASE = ['aim', 'angle', 'pat', 'pid', 'siteId', 'media', 'exProduct', 'exProcess'];
+
+/* 画面を閉じても設定が消えないように、localStorage に入れておく。
+   10本作る日に、毎回ぜんぶ選び直すのがいちばん手間だった */
+function awSaveState() {
+  const A = S.aw;
+  if (!A) return;
+  const o = {};
+  AW_KEEP.forEach(k => { o[k] = A[k]; });
+  lsSet('bring-aw', JSON.stringify(o));
+}
+
+const awState = () => (S.aw = S.aw || (() => {
+  const A = { ...AW_DEFAULTS, pf: { ...AW_DEFAULTS.pf }, perCase: {} };
+  try {
+    const raw = lsGet('bring-aw');
+    if (raw) {
+      const o = JSON.parse(raw);
+      AW_KEEP.forEach(k => { if (o[k] !== undefined && o[k] !== null) A[k] = o[k]; });
+      if (!A.pf || typeof A.pf !== 'object') A.pf = { ...AW_DEFAULTS.pf };
+      if (!A.perCase || typeof A.perCase !== 'object') A.perCase = {};
+      /* 消された案件を選んだままにしない */
+      if (A.caseId && !S.cases[A.caseId]) { A.caseId = ''; A.q = ''; }
+      if (A.siteId && !(S.sites || {})[A.siteId]) A.siteId = '';
+    }
+  } catch { }
+  return A;
+})());
+
+/* 案件を選び直したとき、その案件で前回使った設定に戻す */
+function awRestoreForCase(A) {
+  const m = (A.perCase || {})[A.caseId];
+  if (!m) return;
+  AW_PER_CASE.forEach(k => { if (m[k] !== undefined) A[k] = m[k]; });
+  if (A.siteId && !(S.sites || {})[A.siteId]) A.siteId = '';
+}
+/* いまの設定を、この案件のぶんとして覚える */
+function awRememberCase(A) {
+  if (!A.caseId) return;
+  const m = {};
+  AW_PER_CASE.forEach(k => { m[k] = A[k]; });
+  (A.perCase = A.perCase || {})[A.caseId] = m;
+}
 
 /* プロンプトに入れる案件情報。JSONのままだと人が確認できないので、読める日本語にする */
 /* 前の広告の文面かどうか。長い、飾り記号が並ぶ、電話番号が入っている、のどれか。
@@ -520,7 +569,13 @@ function awPickCaseForSite(A) {
      前のシートの言葉が残っていると、関係のない会社で案件の欄が絞られてしまう */
   A.q = nsHead(s.name);
   if (!cands.length) return;
-  if (cands.length === 1) { A.caseId = cands[0].id; A.kyoten = cands[0].kyoten || ''; }
+  if (cands.length === 1) {
+    A.caseId = cands[0].id; A.kyoten = cands[0].kyoten || '';
+    /* この案件で前回使った設定に戻す。ただしシートは、いま選んだものを優先する */
+    const sid = A.siteId;
+    awRestoreForCase(A);
+    A.siteId = sid;
+  }
   else if (!cands.some(c => c.id === A.caseId)) A.caseId = '';
 }
 
@@ -529,6 +584,7 @@ function awSetSite(id) {
   const A = awState();
   A.siteId = id || ''; A.draft = ''; A.fields = null;
   if (A.siteId) awPickCaseForSite(A);
+  awRememberCase(A); awSaveState();
   rerender();
 }
 /* 画面に出す案件。言葉を入れているときは拠点をまたいで探す。
@@ -595,7 +651,7 @@ function viewAdWrite() {
     !c.positions.some(p => p.pay) && '時給',
     !c.positions.some(p => detailText(p)) && '仕事内容',
     !c.work.holidays && '休日',
-    !KENGAKU.some(q => filled(c.kengaku[q[1]])) && '見学メモ（現場実態）',
+    !KENGAKU.some(q => filled(c.kengaku[q[1]])) && '見学メモ',
   ].filter(Boolean) : [];
 
   return `<div class="awpage">
@@ -725,6 +781,13 @@ function viewAdWrite() {
       <button class="btn" data-act="awsave">この原稿を案件に保存</button>
       ${(c.jobAd || {}).at ? `<span class="small muted">前回保存：${fmtDT(c.jobAd.at)} ${esc(c.jobAd.by || '')}</span>` : ''}
       <span class="spacer"></span><a class="btn ghost" href="#/doc/${esc(c.id)}/ad">簡易求人票を見る</a></div>
+    ${(c.jobAds || []).length ? `<div class="adlog">
+      <div class="adloghd">この案件の原稿（新しい順・${c.jobAds.length}本）</div>
+      <ul>${c.jobAds.map((g, i) => `<li><button class="sugbtn" data-act="awlog" data-i="${i}">戻す</button>
+        <span class="when">${fmtDT(g.at)}</span><span class="who">${esc(g.by || '')}</span>
+        <span class="how">${esc(awStampText(g)) || '設定の記録なし'}</span></li>`).join('')}</ul>
+      <p class="small muted">「戻す」を押すと、その原稿と、そのとき使った設定に戻ります。
+        広告の取込の数字と見比べて、どの書き方が効いたか確かめてください</p></div>` : ''}
   </div>
 
   ${fields ? `<div class="panel">
@@ -822,7 +885,7 @@ function awSplit(text) {
 }
 
 /* 画面で選んだ内容を控える。選ぶたびに作り直すので保存ボタンは要らない */
-function awSet(k, v) { awState()[k] = v; rerender(); }
+function awSet(k, v) { const A = awState(); A[k] = v; awRememberCase(A); awSaveState(); rerender(); }
 
 async function awCopy(id) {
   const el = $('#' + (id || 'aw-prompt')); if (!el) return;
@@ -837,12 +900,58 @@ async function awCopy(id) {
   }
 }
 
+const AW_LOG_MAX = 20;
+
+/* 保存した原稿を、どの設定で作ったかと一緒に残す。
+   広告の取込の数字と突き合わせれば、どの書き方が効いたのかが後から分かる */
+function awStamp(A) {
+  const p = A.pid ? personaById(A.pid) : null;
+  return {
+    at: nowISO(), by: S.me,
+    aim: A.aim, angle: A.angle, pat: A.pat, media: A.media, siteId: A.siteId,
+    pid: A.pid, pname: p ? pval(p, 'name') : '',
+    note: A.note || '',
+  };
+}
+/* 設定を、人が読める1行にする */
+function awStampText(g) {
+  return [
+    (AIMS[g.aim] || {}).label,
+    g.pat && PATTERNS[g.pat] ? PATTERNS[g.pat].label : '',
+    g.angle && g.angle !== 'none' ? (ANGLES[g.angle] || {}).label : '',
+    g.pname ? '人：' + g.pname : '',
+    g.siteId ? 'シート：' + g.siteId : '',
+  ].filter(Boolean).join('　');
+}
+
+/* 履歴の1本を編集欄に戻す。そのとき使った設定にも戻す */
+function awLoadLog(i) {
+  const A = awState();
+  const c = S.cases[A.caseId]; if (!c) return;
+  const g = (c.jobAds || [])[+i]; if (!g) return;
+  A.draft = g.text; A.fields = null;
+  ['aim', 'angle', 'pat', 'media', 'siteId', 'pid'].forEach(k => { if (g[k] !== undefined) A[k] = g[k]; });
+  awRememberCase(A); awSaveState();
+  rerender();
+  toast(fmtDT(g.at) + ' の原稿に戻しました');
+}
+
 async function awSave() {
   if (needMe()) return;
   const A = awState(); const text = ($('#aw-draft') || {}).value || '';
   if (!text.trim()) { toast('原稿が空です', 'warn'); return; }
-  await mutate(A.caseId, x => { x.jobAd = { text, at: nowISO(), by: S.me }; }, '求人原稿を保存', true);
+  const rec = { ...awStamp(A), text };
+  await mutate(A.caseId, x => {
+    /* いちばん新しいものは jobAd にも残す。簡易求人票がこちらを見ている */
+    x.jobAd = { text, at: rec.at, by: rec.by };
+    const log = Array.isArray(x.jobAds) ? x.jobAds : [];
+    /* 同じ文章を続けて保存したときは積み増さず、上に書く */
+    if (!log.length || log[0].text !== text) log.unshift(rec); else log[0] = rec;
+    x.jobAds = log.slice(0, AW_LOG_MAX);
+  }, '求人原稿を保存', true);
   A.draft = text;
+  /* mutate は画面を作り直さないので、履歴と「前回保存」が増えたことが見えない */
+  rerender();
   toast('保存しました。簡易求人票にも出ます');
 }
 
@@ -858,6 +967,8 @@ function awChange(el) {
     const hit = awShownList(A).find(x => awLabel(x) === el.value);
     A.caseId = hit ? hit.id : '';
     A.draft = ''; A.fields = null;
+    /* この案件で前回使った設定に戻す */
+    if (A.caseId) awRestoreForCase(A);
   } else if (el.id === 'aw-site') {
     A.siteId = el.value; A.draft = ''; A.fields = null;
     if (A.siteId) awPickCaseForSite(A);
@@ -870,14 +981,16 @@ function awChange(el) {
   } else if (el.type === 'checkbox') A[el.id.slice(3)] = el.checked;
   else if (el.type === 'number') A[el.id.slice(3)] = Math.max(1, +el.value || 0);
   else A[el.id.slice(3)] = el.value;
+  awRememberCase(A); awSaveState();
   rerender();
 }
 /* ねらいのラジオは name で拾う（id を付けていないため） */
 document.addEventListener('change', (e) => {
-  if (e.target.name === 'aw-aim') { awState().aim = e.target.value; rerender(); }
-  if (e.target.name === 'aw-angle') { awState().angle = e.target.value; rerender(); }
-  if (e.target.name === 'aw-mode') { awState().mode = e.target.value; rerender(); }
-  if (e.target.name === 'aw-pid') { awState().pid = e.target.value; rerender(); }
+  const keep = k => { const A = awState(); A[k] = e.target.value; awRememberCase(A); awSaveState(); rerender(); };
+  if (e.target.name === 'aw-aim') keep('aim');
+  if (e.target.name === 'aw-angle') keep('angle');
+  if (e.target.name === 'aw-mode') keep('mode');
+  if (e.target.name === 'aw-pid') keep('pid');
 });
 
 /* 貼られた文章を項目ごとに振り分ける */

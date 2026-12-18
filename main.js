@@ -118,12 +118,13 @@ function markDirty() { S.dirty = true; }
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'reason') { S.reason = t.value; return; }
-  if (t.dataset.adf === 'q') { S.adf.q = t.value; clearTimeout(S._aq); S._aq = setTimeout(() => { rerender(); const q = $('[data-adf="q"]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
+  /* 求人管理の検索欄（案件別の表 q、台帳の案件 bq）。打ったところへ戻す */
+  if (t.dataset.adf) { const k = t.dataset.adf; S.adf[k] = t.value; clearTimeout(S._aq); S._aq = setTimeout(() => { rerender(); const q = $('[data-adf="' + k + '"]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   if (t.dataset.filter === 'q') { S.filters.q = t.value; clearTimeout(S._qt); S._qt = setTimeout(() => { rerender(); const q = $('[data-filter="q"]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   /* ペルソナを言葉で探す欄。打つたびに作り直すと重いので、少し待ってから */
   if (t.dataset.itq !== undefined) { const I = intakeState(); I.q = t.value; clearTimeout(S._itq); S._itq = setTimeout(() => { rerender(); const e = $('[data-itq]'); if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); } }, 250); return; }
-  if (t.dataset.awq !== undefined) { const A = awState(); A.q = t.value; clearTimeout(S._awq); S._awq = setTimeout(() => { rerender(); const e = $('[data-awq]'); if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); } }, 250); return; }
-  if (t.dataset.pq !== undefined) { const A = awState(); A.pf.q = t.value; A.pshow = 12; clearTimeout(S._pq); S._pq = setTimeout(() => { rerender(); const q = $('[data-pq]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
+  if (t.dataset.awq !== undefined) { const A = awState(); A.q = t.value; clearTimeout(S._awq); awSaveState(); S._awq = setTimeout(() => { rerender(); const e = $('[data-awq]'); if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); } }, 250); return; }
+  if (t.dataset.pq !== undefined) { const A = awState(); A.pf.q = t.value; A.pshow = 12; awSaveState(); clearTimeout(S._pq); S._pq = setTimeout(() => { rerender(); const q = $('[data-pq]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); return; }
   if (t.dataset.p !== undefined && S.draft && t.type !== 'checkbox' && t.type !== 'radio' && t.tagName !== 'SELECT') applyInput(t);
 });
 document.addEventListener('change', e => {
@@ -273,13 +274,14 @@ const ACT = {
   impfeed: () => loadBoardFeeds(),
   awcopy: (b) => awCopy(b.dataset.k),
   awsite: (b) => awSetSite(b.dataset.id || ""),
+  awlog: (b) => awLoadLog(b.dataset.i),
   awsplit: () => awDoSplit(),
   awcopyf: (b) => awCopyField(b.dataset.k),
   awcopyv: (b) => awCopyVariant(b.dataset.k, b.dataset.i),
   awsave: () => awSave(),
   /* ペルソナ選び */
-  awpclear: () => { awState().pid = ''; rerender(); },
-  awpsort: (b) => { awState().psort = b.dataset.v; awState().pshow = 12; rerender(); },
+  awpclear: () => { const A = awState(); A.pid = ''; awRememberCase(A); awSaveState(); rerender(); },
+  awpsort: (b) => { const A = awState(); A.psort = b.dataset.v; A.pshow = 12; awSaveState(); rerender(); },
   awpmore: () => { const A = awState(); A.pshow = (A.pshow || 12) + 24; rerender(); },
   awpretry: () => { loadPersonas(true); rerender(); },
   /* 企業情報の取込 */

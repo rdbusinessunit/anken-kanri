@@ -1,5 +1,5 @@
 'use strict';
-/* 企業情報シートの配布ファイルと、記入済みファイルの読み込み。
+/* 現場情報シートの配布ファイルと、記入済みファイルの読み込み。
  *
  * 配るのはCSV。Excelで開けて、こちらで作るのも読むのも仕組みが単純だから。
  * 項目の一覧は intake.js の INTAKE_FIELDS が唯一の持ち主。
@@ -15,7 +15,7 @@
  * .xlsx になって返ってくることが普通にあるため。
  */
 
-const IF_CSV = '企業情報シート.csv';
+const IF_CSV = '現場情報シート.csv';
 
 /* 3列目に出す書き方の案内。書き出しと読み込みで同じものを使う */
 const ifHint = f => `${f.hint ? f.hint + '／' : ''}例：${String(f.ex).replace(/\n/g, ' ／ ')}`;
@@ -29,7 +29,7 @@ const ifQuote = s => {
 
 function intakeCsvText() {
   const rows = [];
-  rows.push(['企業情報シート', '', '']);
+  rows.push(['現場情報シート', '', '']);
   rows.push(['B列（記入欄）に書いてください。分かるところだけで大丈夫です。', '', '']);
   rows.push(['項目', '記入欄', '書き方・例']);
   const sec = (title, list) => {
