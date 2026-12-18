@@ -194,7 +194,7 @@ function topTitles(c, n = 6) {
 }
 
 const awState = () => (S.aw = S.aw || {
-  kyoten: '', caseId: '', q: '', note: '', aim: 'ctr', angle: 'none',
+  kyoten: '', caseId: '', q: '', note: '', aim: 'ctr', angle: 'none', pat: '',
   /* ペルソナ。pid が選んだ1人、pf が絞り込み、psort が並び順、pshow が出している人数 */
   pid: '', pf: { type: '', gen: '', fam: '', work: '', q: '' }, psort: 'fit', pshow: 12,
   /* 現場情報シート。案件とは別に選ぶ。選ぶと、その値を案件データに重ねて使う */
@@ -317,7 +317,10 @@ function briefText(c) {
 }
 
 /* 型と見本のかたまり。まるごとモードでは毎回、学習モードでは最初の1回だけ入る */
-function kataBlock() {
+function kataBlock(pat) {
+  /* パターンを選んだときは、項目ごとの書き方をそちらに差し替える。
+     ふだんの型とパターンの両方を渡すと、構成の指示が真っ向からぶつかる */
+  const pb = typeof patternBlock === 'function' ? patternBlock(pat) : '';
   return `# 書き方の型（社内で応募が多く入っている書き方です。ここが最優先）
 
 ## 全項目に共通すること
@@ -326,13 +329,15 @@ ${KATA_RULES}
 ## 言葉のかみ砕き方
 ${KATA_WORDS}
 
-## 項目ごとの書き方
-${KATA_FIELDS}
+${pb || `## 項目ごとの書き方
+${KATA_FIELDS}`}
 
 ## 使ってよい記号
 ${KATA_MARKS}
 
-## 見本（書き方・言葉づかい・リズムだけをまねる。内容はまねない）
+## 見本（${pb
+  ? '文の細かさ・言葉のやさしさ・1行の長さだけを見てください。構成はまねないこと'
+  : '書き方・言葉づかい・リズムだけをまねる。内容はまねない'}）
 ${KATA_SAMPLES}`;
 }
 
@@ -409,8 +414,14 @@ ${ang.order}
 押す軸とは別に、次の説明を【求人内容】のなかに必ず入れてください。
 
 ${exOn.map(x => x.order).join(EX_SEP)}
-` : ''}${learned ? '' : `
-${kataBlock()}
+` : ''}${learned ? (patternBlock(o.pat) ? `
+# 今回だけ、書き方を変えてください
+さきほど覚えてもらった型のうち、項目ごとの書き方だけを下のものに差し替えます。
+言葉のかみ砕き方・使ってよい記号・1行の長さは、覚えてもらったとおりのままです。
+
+${patternBlock(o.pat)}
+` : '') : `
+${kataBlock(o.pat)}
 `}
 # 出力の形（ここが大事です）
 次の5つだけを、この見出しのまま、この順で出力してください。ほかの項目は書かないでください。
@@ -633,6 +644,12 @@ function viewAdWrite() {
   <div class="panel">
     <h3>3. 今回のねらい</h3>
     <div class="aims">${aimBtns}</div>
+    <div class="f w2" style="margin-top:16px"><label for="aw-pat">書き方のパターン（任意）</label>
+      <select class="inp" id="aw-pat">${Object.entries(PATTERNS).map(([k, v]) =>
+        `<option value="${k}"${A.pat === k ? ' selected' : ''}>${esc(v.label)}${v.hint ? '｜' + esc(v.hint) : ''}</option>`).join('')}</select>
+      ${A.pat && PATTERNS[A.pat] ? `<small>記号の量：${esc(PATTERNS[A.pat].marks)}。
+        タイトルからの5項目すべてをこのパターンで書かせます。<b>ふだんの型の構成は使いません</b></small>`
+        : '<small>ふだんの型（社内で応募が入っている書き方）で書きます。同じ案件を何度も出して似てきたときに変えてください</small>'}</div>
   </div>
 
   <div class="panel">
